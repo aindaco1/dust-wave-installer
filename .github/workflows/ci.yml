@@ -24,5 +24,6 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser
       - run: npm run test:installs
+      - run: npm run test:upgrades
       - run: npm run bundle
       - run: node launcher/check-bundle.mjs

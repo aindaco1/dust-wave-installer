@@ -45,6 +45,7 @@ button:focus-visible,
 a:focus-visible,
 summary:focus-visible,
 input:focus-visible,
+select:focus-visible,
 textarea:focus-visible {
   outline: 3px solid #276dca;
   outline-offset: 3px;
@@ -457,6 +458,7 @@ label,
   margin-bottom: 5px;
 }
 input,
+select,
 textarea {
   color: var(--ink);
   background: #fff;

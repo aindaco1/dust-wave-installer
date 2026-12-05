@@ -2,6 +2,8 @@
 
 The installer catalog is reviewed at release time. Each recipe has a source repository, immutable commit, export version, file selection, fictional first-install fixtures and a predicate for owner content. The exported repository records the chosen release, public configuration and generated Git tree. The installer keeps sign-in email and provider setup state on the owner’s machine.
 
+The first distributable candidate is v0.1.1. Its Store and Pool exports use GitHub Pages for static publishing. Pre-release development checkouts from the v0.1.0 tag have a different source baseline and require manual review.
+
 1. Select the upstream release and inspect its code, runtime requirements, storage migrations, submodule pins and install-specific changes. Give a changed starter an unambiguous version even if the upstream product version stayed constant.
 2. Freeze the preceding recipe **and its templates, transforms and fixtures**. The current recipe exposes tested earlier recipes in `previousReleases`. Rebuilding an earlier recipe must reproduce its original tree for the same public settings. A new launcher can give an existing owner a guided update when their recorded version and source commit match a listed predecessor.
 3. Build the new release from the clean export. Keep sample content fictional and add new samples only for fresh installs. Use an independent GitHub account and provider sandbox to rehearse publishing and product operations before public distribution.

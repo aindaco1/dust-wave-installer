@@ -252,7 +252,10 @@ function configure(p) {
     label: 'Public site address',
     placeholder: 'https://your-domain.com',
     wide: true,
-    hint: 'Use the full HTTPS address with no path. You can configure DNS during setup.',
+    hint:
+      p.id === 'scheduler'
+        ? 'Use the full HTTPS address for your Scheduler Worker with no path.'
+        : 'Use a custom domain or your root GitHub Pages address. For https://OWNER.github.io, name the repository OWNER.github.io.',
   });
   add({
     name: 'workerName',
@@ -442,12 +445,21 @@ function handoff(p, settings, data) {
     'aria-live': 'polite',
     tabindex: '-1',
   });
+  const visibility = el(
+    'select',
+    { id: 'publish-visibility', name: 'visibility', 'aria-describedby': 'visibility-hint' },
+    el('option', { value: 'private' }, 'Private'),
+    el('option', { value: 'public' }, 'Public'),
+  );
   const publish = () =>
     task({
       target: result,
       progress: 'Publishing the local copy to your GitHub account…',
       run: async () => {
-        const response = await api('POST', 'publish', settings);
+        const response = await api('POST', 'publish', {
+          ...settings,
+          visibility: visibility.value,
+        });
         result.replaceChildren(
           el('p', {}, response.message || 'Repository published.'),
           links(
@@ -462,6 +474,10 @@ function handoff(p, settings, data) {
         if (response.url) result.append(safeLink('View on GitHub', response.url) || '');
       },
     });
+  const publishButton = button('Publish private repository', publish);
+  visibility.addEventListener('change', () => {
+    publishButton.textContent = 'Publish ' + visibility.value + ' repository';
+  });
   view.append(
     back('All apps', () => choose()),
     stages(3),
@@ -483,16 +499,29 @@ function handoff(p, settings, data) {
       el(
         'p',
         { class: 'fine' },
-        'Create a private repository at ' +
+        'Push this local copy to ' +
           settings.owner +
           '/' +
           settings.repo +
-          ' and push this local copy.' +
-          (settings.product === 'portfolio'
-            ? ' For GitHub Pages, check that your plan supports this repository visibility.'
-            : ''),
+          '. A retry preserves the existing repository’s visibility.',
       ),
-      el('div', { class: 'stack spaced' }, button('Publish private repository', publish)),
+      el(
+        'div',
+        { class: 'spaced' },
+        el('label', { for: 'publish-visibility' }, 'Visibility for the new repository'),
+        visibility,
+      ),
+      el(
+        'p',
+        { id: 'visibility-hint', class: 'hint' },
+        (settings.product !== 'scheduler'
+          ? 'GitHub Pages from a private repository requires an eligible GitHub plan. '
+          : '') +
+          (settings.product === 'portfolio'
+            ? 'A public repository exposes every committed file, including saved editor drafts and uploaded media.'
+            : 'A public repository exposes every committed file.'),
+      ),
+      el('div', { class: 'stack spaced' }, publishButton),
       result,
     ),
     providerSetup(settings),

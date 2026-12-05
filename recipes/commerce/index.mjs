@@ -89,8 +89,6 @@ export function commerceRecipe({id, name, version, commit, files, defaults}) {
       site.starter_sample = true;
       await writeFile(targetDir,'_config.yml',yaml(site));
       await writeFile(targetDir,'worker/wrangler.jsonc',JSON.stringify(workerConfig(recipe,settings),null,2) + '\n');
-      const pages = { name: settings.workerName + '-site', pages_build_output_dir: './_site', compatibility_date: '2026-12-01' };
-      await writeFile(targetDir,'wrangler.json',JSON.stringify(pages,null,2) + '\n');
       const worker = JSON.parse(await readFile(path.join(sourceDir,'worker/package.json'),'utf8'));
       worker.scripts = { dev:'wrangler dev --config wrangler.deploy.json', deploy:'wrangler deploy --config wrangler.deploy.json', check:'wrangler deploy --config wrangler.deploy.json --dry-run' };
       await writeFile(targetDir,'worker/package.json',JSON.stringify(worker,null,2) + '\n');

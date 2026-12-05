@@ -22,12 +22,14 @@ page.setDefaultTimeout(120000);
 
 async function exerciseInstall(name) {
   const product = name.toLowerCase();
-  const repo = 'sample-' + product;
-  const host = 'https://' + product + '.example.org';
+  const rootPages = product === 'pool';
+  const repo = rootPages ? 'fixture-owner.github.io' : 'sample-' + product;
+  const host = 'https://' + (rootPages ? repo : product + '.example.org');
   await page.getByRole('button', { name: 'Set up ' + name, exact: true }).click();
   const fields = [
     ['Site name', 'Sample ' + name],
     ['GitHub owner', 'fixture-owner'],
+    ['Repository name', repo],
     ['Email address for admin sign-in', 'artist@example.org'],
     ['Public site address', host],
   ];
@@ -70,24 +72,23 @@ async function exerciseInstall(name) {
     await page.getByRole('link', { name: 'Open repository', exact: true }).getAttribute('href'),
     'https://github.com/fixture-owner/' + repo,
   );
+  const githubPages = page.locator('summary').getByText('GitHub Pages', { exact: true });
+  const dns = page.getByText('Point the site address to Pages', { exact: true });
+  assert.equal(await githubPages.count(), product === 'scheduler' ? 0 : 1);
+  assert.equal(await dns.count(), product === 'scheduler' || rootPages ? 0 : 1);
+  assert.equal(await page.getByLabel('Visibility for the new repository').inputValue(), 'private');
   if (product !== 'scheduler') {
-    await page.getByText('Point the site address to Pages', { exact: true }).click();
-    if (product === 'portfolio') {
-      await page.getByText('fixture-owner.github.io', { exact: true }).waitFor();
-    } else {
+    await githubPages.click();
+    assert.equal(
       await page
-        .getByText(
-          'Complete Cloudflare Pages setup above to see the CNAME target assigned to this project.',
-        )
-        .waitFor();
-      assert.equal(
-        await page.locator('summary').getByText('GitHub Pages', { exact: true }).count(),
-        0,
-      );
-      assert.equal(
-        await page.locator('summary').getByText('Cloudflare Pages', { exact: true }).count(),
-        1,
-      );
+        .getByRole('link', { name: 'Open Pages settings for my repository', exact: true })
+        .first()
+        .getAttribute('href'),
+      'https://github.com/fixture-owner/' + repo + '/settings/pages',
+    );
+    if (!rootPages) {
+      await dns.click();
+      await page.getByText('fixture-owner.github.io', { exact: true }).waitFor();
     }
   }
   if (product === 'store' || product === 'pool') {

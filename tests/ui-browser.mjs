@@ -58,7 +58,7 @@ const server = createServer(async (req, res) => {
         result = latest;
       } else if (path === '/api/publish')
         result = {
-          message: 'Published private repository.',
+          message: 'Published ' + data.visibility + ' repository.',
           links: [{ label: 'View GitHub repository', url: 'https://github.com/example/notes' }],
         };
       else if (path === '/api/update-check')
@@ -81,9 +81,6 @@ const server = createServer(async (req, res) => {
           message: 'Received ' + data.action,
           ...(data.action === 'cloudflare-connect'
             ? { accounts: [{ id: '0'.repeat(32), name: 'Example Studio' }] }
-            : {}),
-          ...(data.action === 'pages' && ['store', 'pool'].includes(data.product)
-            ? { pagesHost: 'assigned-project-123.pages.dev' }
             : {}),
           ...(data.action === 'github-manifest'
             ? { url: origin + '/connect/github/fixture123' }
@@ -184,8 +181,17 @@ try {
   await page.getByRole('heading', { name: 'Local repository' }).waitFor();
   assert.equal(calls.filter((c) => c.path === '/api/publish').length, 0);
   await accessibility('handoff');
+  assert.equal(await page.getByLabel('Visibility for the new repository').inputValue(), 'private');
+  await page
+    .getByText(
+      'A public repository exposes every committed file, including saved editor drafts and uploaded media.',
+      { exact: false },
+    )
+    .waitFor();
   await page.getByRole('button', { name: 'Publish private repository' }).click();
   await page.getByText('Published private repository.').waitFor();
+  assert.equal(calls.find((c) => c.path === '/api/publish').data.visibility, 'private');
+  assert.equal(calls.find((c) => c.path === '/api/install').data.visibility, undefined);
   assert.equal(await page.getByText('Stripe test webhook').count(), 0);
   await page.getByText('Point the site address to Pages', { exact: true }).click();
   const pagesDns = page
@@ -273,6 +279,13 @@ try {
   await page.getByRole('button', { name: 'Review installation' }).click();
   await page.getByRole('button', { name: 'Create local installation' }).click();
   await page.getByText('Calendar callbacks', { exact: true }).waitFor();
+  await page.getByLabel('Visibility for the new repository').selectOption('public');
+  await page.getByRole('button', { name: 'Publish public repository' }).click();
+  await page.getByText('Published public repository.').waitFor();
+  assert.equal(
+    calls.find((c) => c.path === '/api/publish' && c.data.product === 'scheduler').data.visibility,
+    'public',
+  );
   assert.equal(latest.settings.siteUrl, latest.settings.workerUrl);
   await page.getByText('Turnstile widget', { exact: true }).click();
   const widget = page
@@ -306,7 +319,7 @@ try {
     await page.getByLabel(label, { exact: true }).fill(value);
   await page.getByRole('button', { name: 'Review installation' }).click();
   await page.getByRole('button', { name: 'Create local installation' }).click();
-  assert.equal(await page.locator('summary').getByText('GitHub Pages', { exact: true }).count(), 0);
+  await page.locator('summary').getByText('GitHub Pages', { exact: true }).waitFor();
   await page.locator('summary').getByText('Cloudflare account', { exact: true }).click();
   const cf = page
     .locator('details.provider')
@@ -324,7 +337,7 @@ try {
   const commerceDns = page.locator('details.provider').filter({
     has: page.locator('summary').getByText('Point the site address to Pages', { exact: true }),
   });
-  assert.equal(await commerceDns.getByText('example.github.io', { exact: true }).count(), 0);
+  assert.equal(await commerceDns.getByText('example.github.io', { exact: true }).count(), 1);
   assert.equal(
     await commerceDns.getByLabel('Cloudflare account ID', { exact: true }).inputValue(),
     '0'.repeat(32),
@@ -333,26 +346,21 @@ try {
     await commerceDns.getByLabel('Cloudflare setup token', { exact: true }).inputValue(),
     '',
   );
-  await commerceDns.getByRole('button', { name: 'Add Pages DNS record' }).click();
-  await commerceDns
-    .getByText(
-      'Complete Cloudflare Pages setup for this account, then review the CNAME target before adding the record.',
-    )
-    .waitFor();
-  assert.equal(
-    calls.filter((c) => c.data.action === 'pages-dns' && c.data.product === 'store').length,
-    0,
-  );
-  await page.locator('summary').getByText('Cloudflare Pages', { exact: true }).click();
-  await page.getByRole('button', { name: 'Set up Cloudflare Pages' }).click();
-  await commerceDns.getByText('assigned-project-123.pages.dev', { exact: true }).waitFor();
+  await page.locator('summary').getByText('GitHub Pages', { exact: true }).click();
+  await page.getByRole('button', { name: 'Set up GitHub Pages' }).click();
+  await page.getByText('Received pages', { exact: true }).waitFor();
   await commerceDns.getByRole('button', { name: 'Add Pages DNS record' }).click();
   await commerceDns.getByText('Received pages-dns').waitFor();
   const linkedPages = calls.find(
     (c) => c.data.action === 'pages' && c.data.product === 'store',
   ).data;
-  assert.equal(linkedPages.accountId, '0'.repeat(32));
-  assert.equal(linkedPages.cloudflareToken, '');
+  assert.equal(linkedPages.accountId, undefined);
+  assert.equal(linkedPages.cloudflareToken, undefined);
+  const dnsRequest = calls.find(
+    (c) => c.data.action === 'pages-dns' && c.data.product === 'store',
+  ).data;
+  assert.equal(dnsRequest.accountId, '0'.repeat(32));
+  assert.equal(dnsRequest.cloudflareToken, '');
   assert.equal(
     calls.filter((c) => c.data.action === 'pages-dns' && c.data.product === 'store').length,
     1,

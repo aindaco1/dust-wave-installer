@@ -1,6 +1,6 @@
 {
   "name": "dust-wave-installer",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Local setup and updates for independently hosted Dust Wave apps",
   "private": true,
   "type": "module",
@@ -12,7 +12,8 @@
     "test": "node --test tests/*.test.mjs recipes/commerce/starter.test.mjs",
     "bundle": "node scripts/bundle.mjs",
     "test:browser": "node tests/ui-browser.mjs",
-    "test:installs": "node tests/ui-local.mjs --all"
+    "test:installs": "node tests/ui-local.mjs --all",
+    "test:upgrades": "node tests/product-upgrades.mjs"
   },
   "dependencies": {
     "@dustwave/node-core": "file:shared/dust-wave-platform/packages/node-core",

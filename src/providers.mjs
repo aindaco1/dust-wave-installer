@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { installationId } from './catalog.mjs';
 import { api } from './transport.mjs';
-import { commercePages } from './commerce-pages.mjs';
+import { configureGithubPages } from './github-pages.mjs';
 import {
   run,
   saveJson,
@@ -381,8 +381,8 @@ export async function provider(
   if (action === 'resend-connect') return connectResend(s);
   if (['pages', 'workflow-access', 'pages-dns'].includes(action)) {
     const slug = s.owner + '/' + s.repo,
-      url = 'repos/' + slug + '/pages';
-    const row = await ghApi('repos/' + slug);
+      repositoryPath = 'repos/' + slug;
+    const row = await ghApi(repositoryPath);
     if (!row.permissions?.admin)
       throw new Error('Repository administration access is required.');
     const ps = await jsonFile(
@@ -426,133 +426,19 @@ export async function provider(
         '--body',
         input.accountId,
       ]);
-      ownerState.data.workflowAccess = true;
-      await ownerState.save(ownerState.data);
-      if (ownerState.data.pagesId)
-        await run('gh', [
-          'workflow',
-          'run',
-          'deploy.yml',
-          '--repo',
-          slug,
-          '--ref',
-          'main',
-        ]);
       return {
-        message:
-          'The repository can publish this commerce installation. Check the publishing workflow in GitHub.',
+        message: 'GitHub Actions can now deploy this app’s Cloudflare Worker.',
+        links: [
+          {
+            label: 'Open Worker deployment workflow',
+            url: 'https://github.com/' + slug + '/actions/workflows/worker.yml',
+          },
+        ],
       };
     }
-    if (s.product === 'scheduler')
-      throw new Error('Scheduler serves its frontend from its Worker.');
-    const host = new URL(s.siteUrl).hostname,
-      defaultHost = s.owner.toLowerCase() + '.github.io';
-    const commerce = ['pool', 'store'].includes(s.product),
-      ownerState = await installState(s);
-    if (commerce && action === 'pages')
-      return commercePages(s, cfConnection(input), ownerState);
-    if (
-      !commerce &&
-      host.endsWith('.github.io') &&
-      (host !== defaultHost || s.repo.toLowerCase() !== defaultHost)
-    )
-      throw new Error(
-        'This app needs a root site address. Choose a custom domain or use the owner.github.io repository.',
-      );
-    if (action === 'pages-dns') {
-      const commerce = ['pool', 'store'].includes(s.product),
-        ownerState = await installState(s);
-      if (commerce && action === 'pages')
-        return commercePages(s, cfConnection(input), ownerState);
-      if (!commerce && host.endsWith('.github.io'))
-        throw new Error('GitHub manages DNS for this hostname.');
-      if (!commerce && (await ghApi(url)).cname !== host)
-        throw new Error(
-          'Configure the repository Pages site first and verify its custom domain.',
-        );
-      const c = cfConnection(input);
-      let suffix = host;
-      while (suffix.includes('.')) {
-        const zone = (
-          await api(
-            cf + '/zones?account.id=' + input.accountId + '&name=' + suffix,
-            { key: c.key },
-          )
-        ).result[0];
-        if (zone) {
-          const records = cf + '/zones/' + zone.id + '/dns_records';
-          const rows = (await api(records + '?name=' + host, { key: c.key }))
-            .result;
-          if (
-            rows.some(
-              (r) =>
-                r.type === 'CNAME' && r.content.replace(/\.$/, '') === target,
-            )
-          )
-            return { message: 'The Pages DNS record already matches.' };
-          if (rows.some((r) => ['A', 'AAAA', 'CNAME'].includes(r.type)))
-            throw new Error(
-              'A DNS record already serves this name. Review it before changing hosting.',
-            );
-          await api(records, {
-            method: 'POST',
-            key: c.key,
-            json: {
-              type: 'CNAME',
-              name: host,
-              content: target,
-              ttl: 1,
-              proxied: false,
-            },
-          });
-          return {
-            message:
-              'The Pages DNS record was created. Certificate issuance can take time.',
-          };
-        }
-        suffix = suffix.slice(suffix.indexOf('.') + 1);
-      }
-      throw new Error(
-        'This account does not host the zone. Create the CNAME with your DNS provider.',
-      );
-    }
-    let site;
-    try {
-      site = await ghApi(url);
-    } catch (e) {
-      if (e.http !== 404) throw e;
-      await ghApi(url, '-X', 'POST', '-f', 'build_type=workflow');
-      site = await ghApi(url);
-    }
-    if (host !== defaultHost && site.cname !== host) {
-      if (site.cname)
-        throw new Error('This Pages site already serves another hostname.');
-      await ghApi(url, '-X', 'PUT', '-f', 'cname=' + host);
-    }
-    const workflow = s.product === 'portfolio' ? 'pages.yml' : 'deploy.yml';
-    await run('gh', [
-      'workflow',
-      'run',
-      workflow,
-      '--repo',
-      slug,
-      '--ref',
-      'main',
-    ]);
-    return {
-      message:
-        'Pages is configured and the publishing workflow was requested. Follow the build in Actions.',
-      links: [
-        {
-          label: 'Open Pages settings',
-          url: 'https://github.com/' + slug + '/settings/pages',
-        },
-        {
-          label: 'Check site deployment',
-          url: 'https://github.com/' + slug + '/actions/workflows/' + workflow,
-        },
-      ],
-    };
+    return configureGithubPages(s, action, {
+      connection: action === 'pages-dns' ? cfConnection(input) : undefined,
+    });
   }
   if (action === 'cf-check') {
     const c = cfConnection(input);

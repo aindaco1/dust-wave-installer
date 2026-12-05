@@ -76,6 +76,23 @@ export function settingsFor(input) {
   }
   const siteUrl = origin(input.siteUrl),
     workerUrl = origin(input.workerUrl);
+  if (product !== 'scheduler') {
+    const host = new URL(siteUrl).hostname;
+    const githubHost = owner.toLowerCase() + '.github.io';
+    if (
+      host.endsWith('.github.io') &&
+      (host !== githubHost || repo.toLowerCase() !== githubHost)
+    )
+      throw new Error(
+        'For a GitHub Pages root site, name the repository ' +
+          githubHost +
+          ' or choose your own custom domain.',
+      );
+    if (host.endsWith('.pages.dev'))
+      throw new Error(
+        'Use your GitHub Pages hostname or a custom domain that you own.',
+      );
+  }
   if (product === 'scheduler' && siteUrl !== workerUrl)
     throw new Error('Scheduler serves its site and API at the same address.');
   if (product !== 'scheduler' && siteUrl === workerUrl)
@@ -117,7 +134,7 @@ export function plan(input) {
     {
       label: 'Publish to GitHub',
       detail:
-        'Create a private repository in ' +
+        'Create a repository in ' +
         s.owner +
         ' after you choose Publish.',
       url: github,
@@ -134,14 +151,7 @@ export function plan(input) {
       url: 'https://resend.com/domains',
     },
   ];
-  if (['pool', 'store'].includes(s.product))
-    steps.push({
-      label: 'Set up the storefront',
-      detail:
-        'Publish the storefront to a Cloudflare Pages project in your account.',
-      url: 'https://dash.cloudflare.com/',
-    });
-  if (s.product === 'portfolio')
+  if (s.product !== 'scheduler')
     steps.push({
       label: 'Set up Pages',
       detail:

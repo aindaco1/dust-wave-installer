@@ -45,7 +45,6 @@ const domainField = {
 const providerUrls = {
   github: 'https://cli.github.com/manual/gh_auth_login',
   cloudflare: 'https://dash.cloudflare.com/',
-  pages: 'https://dash.cloudflare.com/?to=/:account/workers-and-pages',
   tokens: 'https://dash.cloudflare.com/profile/api-tokens',
   turnstile: 'https://dash.cloudflare.com/?to=/:account/turnstile',
   domains: 'https://resend.com/domains',
@@ -134,7 +133,7 @@ function panel(settings, definition, onResult) {
             deploy: 'Worker deployed',
             'github-status': 'Signed in',
             'github-login': 'Check sign-in',
-            pages: definition.completedLabel || 'Build requested',
+            pages: 'Build requested',
             'pages-dns': 'DNS configured',
             'stripe-webhook': 'Endpoint configured',
             turnstile: 'Widget configured',
@@ -189,7 +188,6 @@ function panel(settings, definition, onResult) {
     el('summary', {}, el('span', {}, definition.title), ' ', lastAction),
     el('p', {}, definition.text),
     definition.preview ? definition.preview.map(([label, value]) => copyValue(label, value)) : null,
-    definition.extra || null,
     links(definition.links),
     form,
   );
@@ -244,81 +242,46 @@ export function providerSetup(settings) {
     },
   ];
   const siteHost = new URL(settings.siteUrl).hostname;
-  const pagesDocs = commerce
-    ? [link('Open Cloudflare Workers & Pages', providerUrls.pages), ...cfLinks]
-    : [link('Open Pages settings for my repository', repoUrl + '/settings/pages')];
+  const pagesHost = settings.owner.toLowerCase() + '.github.io';
+  const pagesSettings = link('Open Pages settings for my repository', repoUrl + '/settings/pages');
   if (usesPages) {
+    const serviceNote = commerce
+      ? ' Visitors check out through your Cloudflare Worker and Stripe.'
+      : '';
     definitions.push({
-      title: commerce ? 'Cloudflare Pages' : 'GitHub Pages',
-      text: commerce
-        ? 'Create or confirm the Cloudflare Pages project in your account and register the public site address. Your GitHub repository supplies the site files.'
-        : 'After publishing the repository, enable Pages for its existing site workflow. Availability depends on your GitHub plan and repository visibility.',
-      fields: commerce ? [cfAccount, cfToken] : [],
-      links: pagesDocs,
-      completedLabel: commerce ? 'Project configured' : 'Build requested',
+      title: 'GitHub Pages',
+      text:
+        'Publish your static site from the repository’s GitHub Actions workflow.' +
+        serviceNote +
+        ' Availability depends on your GitHub plan and repository visibility.',
+      links: [pagesSettings],
       actions: [
         {
           id: 'pages',
-          label: commerce ? 'Set up Cloudflare Pages' : 'Set up Pages',
-          progress: commerce
-            ? 'Configuring the Cloudflare Pages project and domain…'
-            : 'Checking the repository and configuring Pages…',
+          label: 'Set up GitHub Pages',
+          progress: 'Configuring GitHub Pages and requesting the site build…',
         },
       ],
     });
-  }
-  const pagesPreview = el('div', { class: 'pages-record' });
-  let pagesAccount = '';
-  function showPagesRecord(target) {
-    if (target)
-      pagesPreview.replaceChildren(
-        copyValue('Type', 'CNAME'),
-        copyValue('Hostname', siteHost),
-        copyValue('Target', target),
-      );
-    else
-      pagesPreview.replaceChildren(
-        el(
-          'p',
-          {},
-          'Complete Cloudflare Pages setup above to see the CNAME target assigned to this project.',
-        ),
-      );
-  }
-  if (commerce) showPagesRecord('');
-  if (
-    usesPages &&
-    !(commerce ? siteHost.endsWith('.pages.dev') : siteHost.endsWith('.github.io'))
-  ) {
-    definitions.push({
-      title: 'Point the site address to Pages',
-      text: 'Create a Cloudflare DNS record for your public site. If DNS is hosted elsewhere, enter the record at that provider.',
-      extra: commerce ? pagesPreview : null,
-      preview: commerce
-        ? null
-        : [
-            ['Type', 'CNAME'],
-            ['Hostname', siteHost],
-            ['Target', settings.owner.toLowerCase() + '.github.io'],
-          ],
-      check: commerce
-        ? (values) => {
-            if (!pagesAccount || pagesAccount !== values.accountId)
-              throw new Error(
-                'Complete Cloudflare Pages setup for this account, then review the CNAME target before adding the record.',
-              );
-          }
-        : null,
-      fields: [cfAccount, cfToken],
-      links: commerce ? pagesDocs : [...pagesDocs, ...cfLinks],
-      actions: [
-        {
-          id: 'pages-dns',
-          label: 'Add Pages DNS record',
-          progress: 'Checking the existing DNS record and adding the Pages destination…',
-        },
-      ],
-    });
+    if (siteHost !== pagesHost)
+      definitions.push({
+        title: 'Point the site address to Pages',
+        text: 'Once the custom domain is set in GitHub Pages, add this CNAME in Cloudflare. If another provider hosts your DNS, copy the record there.',
+        preview: [
+          ['Type', 'CNAME'],
+          ['Hostname', siteHost],
+          ['Target', pagesHost],
+        ],
+        fields: [cfAccount, cfToken],
+        links: [pagesSettings, ...cfLinks],
+        actions: [
+          {
+            id: 'pages-dns',
+            label: 'Add Pages DNS record',
+            progress: 'Checking the existing record and adding the GitHub Pages destination…',
+          },
+        ],
+      });
   }
   if (settings.product === 'portfolio')
     definitions.push({
@@ -470,7 +433,7 @@ export function providerSetup(settings) {
   if (commerce)
     definitions.push({
       title: 'Repository deployment access',
-      text: 'After your first Worker deployment, save a deployment-scoped Cloudflare token in this repository’s GitHub Actions secrets and the account ID in its Actions variables. GitHub workflows will be able to deploy this app’s Worker and Cloudflare Pages site.',
+      text: 'Optional. After deploying your Worker, save a scoped Cloudflare token in this repository’s GitHub Actions secrets and the account ID in its Actions variables. The repository can then deploy future Worker updates.',
       fields: [
         cfAccount,
         {
@@ -478,7 +441,7 @@ export function providerSetup(settings) {
           label: 'Cloudflare token for GitHub Actions',
           type: 'password',
           secret: true,
-          hint: 'Use a separate token with Cloudflare Pages Edit and Workers Scripts Edit access for this account and the app’s required resources.',
+          hint: 'Use a separate token with Workers Scripts Edit access for this account and the Worker resources used by your app.',
         },
       ],
       links: [
@@ -563,18 +526,6 @@ export function providerSetup(settings) {
     }
     if (['email-domain', 'email-verify'].includes(action))
       reviewedDomain = data.records?.length ? values.domain.toLowerCase() : '';
-    if (action === 'pages' && commerce) {
-      const target =
-        data.pagesHost ||
-        data.records?.find((record) => record.type === 'CNAME' && record.name === siteHost)?.value;
-      if (typeof target === 'string' && /^[a-z0-9-]+\.pages\.dev$/i.test(target)) {
-        pagesAccount = values.accountId;
-        showPagesRecord(target);
-      } else {
-        pagesAccount = '';
-        showPagesRecord('');
-      }
-    }
     if (action === 'turnstile') {
       for (const key of ['siteKey', 'turnstileSecret']) {
         const input = panels.querySelector('input[name="' + key + '"]');
@@ -587,10 +538,6 @@ export function providerSetup(settings) {
   panels.addEventListener('input', (event) => {
     const source = event.target;
     if (!reusable.has(source.name)) return;
-    if (source.name === 'accountId' && pagesAccount && source.value !== pagesAccount) {
-      pagesAccount = '';
-      showPagesRecord('');
-    }
     for (const input of panels.querySelectorAll('input')) {
       if (input !== source && input.name === source.name) input.value = source.value;
     }

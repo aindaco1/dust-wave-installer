@@ -19,16 +19,16 @@ npm start
 
 ## Install a product
 
-Choose an app, enter your GitHub owner and new repository name, then review the site and Worker addresses. **Create local repository** produces a clean Git history. **Publish** creates a private GitHub repository when you choose it. The generated project includes its own README and pinned dependencies.
+Choose an app, enter your GitHub owner and new repository name, then review the site and Worker addresses. **Create local repository** produces a clean Git history. **Publish** creates a GitHub repository with the visibility you choose. Private is the default. A public repository exposes its source and content files, including the Portfolio editor draft. The generated project includes its own README and pinned dependencies.
 
 | Product | Hosting and setup | What you receive |
 | --- | --- | --- |
 | Portfolio | GitHub Pages, Cloudflare Worker and D1, GitHub publishing app, Resend | Owner-branded visitor site and editor. A fictional gallery, writing sample and bio start in the draft. Publish uses the owner’s GitHub repository. |
 | Scheduler | Cloudflare Worker with assets and a SQLite Durable Object, Google Calendar, Turnstile, Resend | A paused booking page with a sample meeting type. Connect the calendar and verify the schedule in admin before enabling bookings. |
-| Store | Cloudflare Pages and a separate checkout Worker, KV, Durable Object, R2, Stripe sandbox, Turnstile, Resend | A sample physical item with variants, a download and a ticket. Configure inventory and confirm test fulfillment in Store. |
-| Pool | Cloudflare Pages and a separate pledge Worker, KV, Durable Objects, Stripe sandbox, Turnstile, Resend | One fictional campaign with two reward tiers and an update. Verify test pledging and deadline settlement in Pool. |
+| Store | GitHub Pages storefront and a Cloudflare checkout Worker, KV, Durable Object, R2, Stripe sandbox, Turnstile, Resend | A sample physical item with variants, a download and a ticket. Configure inventory and confirm test fulfillment in Store. |
+| Pool | GitHub Pages campaign site and a Cloudflare pledge Worker, KV, Durable Objects, Stripe sandbox, Turnstile, Resend | One fictional campaign with two reward tiers and an update. Verify test pledging and deadline settlement in Pool. |
 
-Use an HTTPS address where the app owns the root path. Portfolio uses a custom Pages hostname or the owner’s root GitHub Pages repository. Private GitHub Pages availability depends on the GitHub plan. For a workers.dev address, choose the actual Worker name and your account’s registered subdomain. Commerce sites can use the assigned Cloudflare Pages hostname or an owner-controlled custom domain. The wizard checks for conflicting hostnames. [GitHub Pages availability](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages) · [Cloudflare Pages domains](https://developers.cloudflare.com/pages/configuration/custom-domains/)
+Use an HTTPS address where the app owns the root path. Portfolio, Store and Pool publish static files to GitHub Pages using a custom domain or the owner’s root GitHub Pages repository. Store checkout and Pool pledges go directly to their respective Cloudflare Workers and Stripe. GitHub Free supports Pages from a public repository. Serving Pages from a private repository requires an eligible paid plan. For a workers.dev address, choose the actual Worker name and your account’s registered subdomain. The wizard checks for conflicting hostnames. [GitHub Pages availability](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages) · [Custom domains for GitHub Pages](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site)
 
 Use **Continue setup** to return to a local installation. Each provider action explains its effect. Choose a verified From address for email. DNS verification can take time. For commerce, make a test payment or pledge only after the matching endpoint is registered and its signing secret installed. Use the generated project’s release instructions to replace samples and configure live operation.
 
@@ -36,7 +36,7 @@ Use **Continue setup** to return to a local installation. Each provider action e
 
 Local projects live under `~/Dust Wave Installations/<owner>/<repo>`. The private `.state` directory beside them records resume settings and resource IDs. `.sources` caches pinned public source revisions. Set `DUST_WAVE_INSTALLER_HOME` to choose another directory before starting the launcher. Each Git repository contains a versioned receipt under `.dust-wave/install.json`. The owner’s editor sign-in address stays outside this receipt.
 
-The launcher listens on loopback. Its API requires the private token issued for that launch. Provider credentials entered in the wizard stay local until the chosen action sends them to the intended provider. Worker deployment passes secrets through a temporary private file. GitHub and Wrangler manage their own local login sessions. Enabling ongoing commerce publication explicitly stores a separate deployment token in the owner’s GitHub Actions secrets.
+The launcher listens on loopback. Its API requires the private token issued for that launch. Provider credentials entered in the wizard stay local until the chosen action sends them to the intended provider. Worker deployment passes secrets through a temporary private file. GitHub and Wrangler manage their own local login sessions. Enabling the commerce Worker deployment workflow explicitly stores a separate Cloudflare token in the owner’s GitHub Actions secrets.
 
 ## Update an installation
 
@@ -52,6 +52,7 @@ npm test
 npx playwright install chromium
 npm run test:browser
 npm run test:installs
+npm run test:upgrades
 npm run bundle
 node launcher/check-bundle.mjs
 ```

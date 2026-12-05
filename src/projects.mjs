@@ -257,9 +257,6 @@ export async function ghApi(path, ...args) {
     throw e;
   }
 }
-async function repository(s) {
-  return ghApi('repos/' + s.owner + '/' + s.repo);
-}
 async function stateFile(s) {
   const dir = await directory(join(home, '.state'));
   return join(
@@ -267,8 +264,15 @@ async function stateFile(s) {
     s.owner.toLowerCase() + '_' + s.repo.toLowerCase() + '.json',
   );
 }
-export async function publish(input) {
+export async function publish(
+  input,
+  { github = ghApi, command = run, getRemote = remoteUrl } = {},
+) {
+  const visibility = input.visibility ?? 'private';
+  if (!['private', 'public'].includes(visibility))
+    throw new Error('Choose a private or public repository.');
   const { s, dir } = await localProject(input);
+  const path = 'repos/' + s.owner + '/' + s.repo;
   const file = await stateFile(s);
   let state = await jsonFile(file, null);
   if (!state) {
@@ -277,22 +281,26 @@ export async function publish(input) {
   }
   let row;
   try {
-    row = await repository(s);
+    row = await github(path);
   } catch (e) {
     if (e.http !== 404) throw e;
-    await run(
+    if (state.id)
+      throw new Error(
+        'This installation’s repository was removed or access changed. Check the original repository in GitHub.',
+      );
+    await command(
       'gh',
       [
         'repo',
         'create',
         s.owner + '/' + s.repo,
-        '--private',
+        '--' + visibility,
         '--description',
         state.marker,
       ],
       { cwd: dir },
     );
-    row = await repository(s);
+    row = await github(path);
   }
   if (row.id !== state.id && row.description !== state.marker)
     throw new Error(
@@ -303,12 +311,15 @@ export async function publish(input) {
   let previous = '';
   if ((await git(dir, 'remote')).trim().split('\n').includes('origin'))
     previous = (await git(dir, 'remote', 'get-url', 'origin')).trim();
-  if (previous && previous !== remoteUrl(s))
+  if (previous && previous !== getRemote(s))
     throw new Error('This repository points to another GitHub project.');
-  if (!previous) await git(dir, 'remote', 'add', 'origin', remoteUrl(s));
+  if (!previous) await git(dir, 'remote', 'add', 'origin', getRemote(s));
   await git(dir, 'push', '-u', 'origin', 'main');
   return {
-    message: 'Published to your private GitHub repository.',
+    message:
+      'Published to your ' +
+      (row.private ? 'private' : 'public') +
+      ' GitHub repository.',
     url: row.html_url,
     links: [{ label: 'Open repository', url: row.html_url }],
   };

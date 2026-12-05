@@ -104,7 +104,7 @@ export async function task({ target, progress, run }) {
   busy = true;
   const disabled = [
     ...document.querySelectorAll(
-      'button:not([disabled]),input:not([disabled]),textarea:not([disabled])',
+      'button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled])',
     ),
   ];
   for (const control of disabled) control.disabled = true;

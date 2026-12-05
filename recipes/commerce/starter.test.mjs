@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { readFile } from 'node:fs/promises';
+import { parse } from 'yaml';
 import { workerConfig, siteConfig } from './config.mjs';
 import { neutralFollowup } from './followup.mjs';
 import pool from '../pool/index.mjs';
@@ -49,4 +51,23 @@ test('source-specific event language is replaced in translations and fallback co
   assert.doesNotMatch(neutralFollowup('_data/i18n/es.yml',yaml),/original event/);
   const js = "t(\n    'store_event_followup.mission_fallback',\n    'Original event text here',\n  )";
   assert.match(neutralFollowup('worker/src/email.js',js),/Thank you for supporting this event/);
+});
+
+
+test('publishes the staged commerce site to GitHub Pages independently of checkout deployment', async () => {
+  const template = name => readFile(new URL('./templates/' + name + '.yml', import.meta.url), 'utf8');
+  const [siteFile, workerFile] = await Promise.all([template('deploy'), template('worker')]);
+  const site = parse(siteFile);
+  const worker = parse(workerFile);
+  const upload = site.jobs.build.steps.find(step => step.uses?.startsWith('actions/upload-pages-artifact@'));
+  assert.equal(upload.with.path, '_site');
+  assert.equal(site.permissions.pages, 'read');
+  assert.equal(site.jobs.deploy.needs, 'build');
+  assert.deepEqual(site.jobs.deploy.permissions, { pages: 'write', 'id-token': 'write' });
+  assert.equal(site.jobs.deploy.environment.name, 'github-pages');
+  assert.ok(site.jobs.deploy.steps.some(step => step.uses?.startsWith('actions/deploy-pages@')));
+  assert.doesNotMatch(siteFile, /CLOUDFLARE|wrangler/i);
+  assert.ok(worker.on.push.paths.includes('_products/**'));
+  assert.ok(worker.jobs.deploy.steps.some(step => step.run === 'npm --prefix worker run deploy'));
+  assert.notEqual(site.concurrency.group, worker.concurrency.group);
 });

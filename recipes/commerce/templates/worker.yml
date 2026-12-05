@@ -1,12 +1,25 @@
 name: Deploy commerce Worker
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - _products/**
+      - _config.yml
+      - worker/**
+      - shared/**
+      - scripts/prepare-worker.mjs
+      - scripts/sync-worker-config.rb
+      - scripts/generate-catalog-snapshot.rb
+      - .github/workflows/worker.yml
 permissions:
   contents: read
 concurrency:
-  group: deploy-commerce
+  group: deploy-commerce-worker
   cancel-in-progress: false
 jobs:
   deploy:
+    if: github.event_name == 'workflow_dispatch' || vars.CLOUDFLARE_ACCOUNT_ID != ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
