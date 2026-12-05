@@ -63,7 +63,7 @@ The installer checks for new versions at startup, at most once every 24 hours. Y
 
 ## Update an installed site
 
-Open **Check for updates** and choose the owner and repository. Use GitHub sign-in for a private repository. The check reconstructs the installed baseline from the reviewed product export and looks for code changes. Owner content, deleted samples and supported commerce settings survive eligible updates. Custom code, dependencies, unknown files, and conflicting settings are listed for review. An eligible update creates a branch and pull request. The owner reviews the checks and controls the merge and deployment.
+In the desktop app, open **Check for site updates** and choose the owner and repository. Use GitHub sign-in for a private repository. The check reconstructs the installed baseline from the reviewed product export and looks for code changes. Owner content, deleted samples and supported commerce settings survive eligible updates. Custom code, dependencies, unknown files, and conflicting settings are listed for review. An eligible update creates a branch and pull request. The owner reviews the checks and controls the merge and deployment.
 
 Each starter release pairs a product revision with exact Platform pins. The first launcher ships one reviewed version of each product. New upstream releases need an installer recipe and a validated migration from the preceding export. A newer available launcher or product release appears in the update check when GitHub release metadata is available. Product storage, encryption keys and deployment identities stay with the owner. [Maintaining product releases](docs/product-releases.md) For releases with data migrations, follow that product’s explicit backup and recovery procedure.
 

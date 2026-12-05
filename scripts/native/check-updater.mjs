@@ -1,6 +1,7 @@
 // Exercise the released OS package with Tauri's real updater in a disposable GitHub runner.
 // The previous-version fixture is never uploaded. Its signer and loopback feed are test-only.
 import assert from 'node:assert/strict';
+import { previousCargoVersion } from '../../tests/native-updater/fixture-version.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { createReadStream, existsSync } from 'node:fs';
 import {
@@ -142,18 +143,7 @@ try {
   for (const file of ['Cargo.toml', 'Cargo.lock']) {
     const path = join(crate, file),
       before = await readFile(path, 'utf8');
-    const current = 'name = "dust-wave-installer"\nversion = "' + version + '"';
-    assert(
-      before.includes(current),
-      'The fixture could not locate the installer Cargo version.',
-    );
-    await writeFile(
-      path,
-      before.replace(
-        current,
-        'name = "dust-wave-installer"\nversion = "' + previous + '"',
-      ),
-    );
+    await writeFile(path, previousCargoVersion(before, version, previous));
   }
   cli(['signer', 'generate', '--ci', '-p', password, '-w', keyFile], {
     stdio: 'ignore',
