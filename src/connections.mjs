@@ -1,6 +1,6 @@
 import { randomBytes, createHash, createPrivateKey, sign } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { cloudflareLogin } from './cloudflare-login.mjs';
+import { cloudflareLogin, cloudflareAccounts } from './cloudflare-login.mjs';
 import { api } from './transport.mjs';
 import { ghApi as ghPublic } from './projects.mjs';
 
@@ -27,7 +27,7 @@ export function connections(getOrigin) {
     granted = new Map(),
     publishing = new Map();
   const cloudflare = new Map();
-  let githubLogin;
+  let githubLogin, setupSession, latestSetupAttempt;
   function remember(value) {
     for (const [k, p] of pending) if (p.until < Date.now()) pending.delete(k);
     const id = rnd();
@@ -220,17 +220,29 @@ export function connections(getOrigin) {
         ],
         { stdio: ['ignore', 'pipe', 'pipe'], shell: false },
       );
+      let notify;
+      job.ready = new Promise((resolve) => {
+        notify = resolve;
+      });
+      let tail = '';
       const observe = (buf) => {
-        const m = buf.toString().match(/\b[A-Z\d]{4}-[A-Z\d]{4}\b/);
-        if (m)
+        // A device code can be split across output chunks.
+        tail = (tail + buf.toString()).slice(-1024);
+        const code = tail.match(/\b[A-Z\d]{4}-[A-Z\d]{4}\b/);
+        if (code) {
           job.message =
-            'Enter ' + m[0] + ' on GitHub, then check your GitHub connection.';
+            'Enter ' +
+            code[0] +
+            ' on GitHub, then check your GitHub connection.';
+          notify();
+        }
       };
       child.stdout.on('data', observe);
       child.stderr.on('data', observe);
       child.on('error', () => {
         job.message = 'Install GitHub CLI and try connecting again.';
         job.done = true;
+        notify();
       });
       child.on('close', (code) => {
         if (!job.done)
@@ -238,39 +250,75 @@ export function connections(getOrigin) {
             ? 'GitHub login did not complete.'
             : 'GitHub login complete.';
         job.done = true;
+        notify();
       });
       const timeout = setTimeout(() => child.kill(), 300000);
       timeout.unref();
       child.on('close', () => clearTimeout(timeout));
     }
-    return new Promise((resolve) =>
-      setTimeout(
-        () =>
-          resolve({
-            message: githubLogin.message,
-            links: [
-              {
-                label: 'Open GitHub device authorization',
-                url: 'https://github.com/login/device',
-              },
-            ],
-          }),
-        800,
-      ),
-    );
+    const job = githubLogin;
+    return Promise.race([
+      job.ready,
+      new Promise((resolve) => {
+        const timer = setTimeout(resolve, 6000);
+        timer.unref();
+      }),
+    ]).then(() => ({
+      message: job.message,
+      links: [
+        {
+          label: 'Open GitHub device authorization',
+          url: 'https://github.com/login/device',
+        },
+      ],
+    }));
   }
-  async function connectCloudflare(s) {
-    const { token, accounts } = await cloudflareLogin();
-    cloudflare.set(key(s), token);
+  async function connectCloudflare(s, suppliedKey) {
+    const attempt = Symbol();
+    if (!s) {
+      latestSetupAttempt = attempt;
+      setupSession = undefined;
+    }
+    const session = suppliedKey
+      ? { token: suppliedKey, accounts: await cloudflareAccounts(suppliedKey) }
+      : await cloudflareLogin();
+    if (s) cloudflare.set(key(s), session);
+    else {
+      if (latestSetupAttempt !== attempt)
+        throw new Error(
+          'A newer Cloudflare connection was started. Select an account from that connection.',
+        );
+      setupSession = session;
+    }
     return {
       message:
         'Connected. Select the Cloudflare account for this installation.',
-      accounts,
+      accounts: session.accounts,
     };
+  }
+  function selectSetupAccount(accountId) {
+    if (!setupSession?.accounts.some((a) => a.id === accountId))
+      throw new Error(
+        'Connect Cloudflare and select an account from this session.',
+      );
+    return { token: setupSession.token, accounts: [{ id: accountId }] };
   }
   return {
     connectCloudflare,
-    cloudflareKey: (s) => cloudflare.get(key(s)),
+    selectSetupAccount,
+    linkSetupAccount: (s, session) => cloudflare.set(key(s), session),
+    cloudflareKey: (s, accountId) => {
+      const session = cloudflare.get(key(s));
+      if (
+        session &&
+        accountId &&
+        !session.accounts.some((a) => a.id === accountId)
+      )
+        throw new Error(
+          'Choose the Cloudflare account connected to this installation or reconnect.',
+        );
+      return session?.token;
+    },
     connectResend,
     githubManifest,
     githubKeys,

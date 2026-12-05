@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
-import { installationId } from './catalog.mjs';
+import { installationId, hostingSettings } from './catalog.mjs';
 import { api } from './transport.mjs';
+import { githubOwners, githubRepoCheck, localTools } from './github-setup.mjs';
+import { cloudflareDomains, checkHosting } from './cloudflare-hosting.mjs';
 import { configureGithubPages } from './github-pages.mjs';
 import {
   run,
@@ -10,7 +12,7 @@ import {
   directory,
   ghSecret,
 } from './runtime.mjs';
-import { localProject, ghApi } from './projects.mjs';
+import { localProject, ghApi, checkPublishedRepository } from './projects.mjs';
 import { join } from 'node:path';
 
 const cf = 'https://api.cloudflare.com/client/v4';
@@ -365,6 +367,7 @@ export async function provider(
     deploy,
     connectCloudflare,
     cloudflareKey,
+    selectSetupAccount,
   } = {},
 ) {
   const action = input.action;
@@ -373,10 +376,33 @@ export async function provider(
     return { message: 'Signed in to GitHub as ' + user.login + '.' };
   }
   if (action === 'github-login') return connectGithub();
+  if (action === 'setup-tools') return localTools(input.product);
+  if (action === 'github-owners') return githubOwners();
+  if (action === 'github-repo-check') return githubRepoCheck(input);
+  if (action === 'setup-cloudflare-connect')
+    return connectCloudflare(
+      null,
+      input.cloudflareToken &&
+        credential(input.cloudflareToken, 'your Cloudflare setup token'),
+    );
+  if (
+    action === 'setup-cloudflare-domains' ||
+    action === 'setup-cloudflare-check'
+  ) {
+    const session = selectSetupAccount(input.accountId);
+    const c = cfConnection({
+      accountId: input.accountId,
+      cloudflareToken: session.token,
+    });
+    return action === 'setup-cloudflare-domains'
+      ? cloudflareDomains(c)
+      : checkHosting(hostingSettings(input), c, workerSettings);
+  }
   const { s, dir } = await localProject(input);
+  if (action === 'github-repo-settings') return checkPublishedRepository(s);
   if (action === 'cloudflare-connect') return connectCloudflare(s);
   if (!input.cloudflareToken)
-    input = { ...input, cloudflareToken: cloudflareKey?.(s) };
+    input = { ...input, cloudflareToken: cloudflareKey?.(s, input.accountId) };
   if (action === 'github-manifest') return githubManifest(s);
   if (action === 'resend-connect') return connectResend(s);
   if (['pages', 'workflow-access', 'pages-dns'].includes(action)) {

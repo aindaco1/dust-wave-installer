@@ -44,36 +44,22 @@ function origin(value) {
     url.pathname !== '/' ||
     url.search ||
     url.hash ||
-    !/^[a-z\d][a-z\d.-]*\.[a-z]{2,}$/i.test(url.hostname)
+    url.hostname.length > 253 ||
+    !/^(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z]{2,63}$/i.test(url.hostname)
   )
     throw new Error('Use an HTTPS domain with no path, port or credentials.');
   return url.origin;
 }
-export function settingsFor(input) {
+export function hostingSettings(input) {
   const { owner, repo } = destination(input);
   const product = input.product;
   if (!Object.hasOwn(descriptions, product))
     throw new Error('Choose a listed application.');
-  const name = String(input.name || '').trim();
-  if (!name || name.length > 80 || /[\p{C}<>]/u.test(name))
-    throw new Error('Enter a plain-text display name up to 80 characters.');
-  const adminEmail = String(input.adminEmail || '').trim();
-  if (
-    !/^[a-z\d._%+-]+@[a-z\d.-]+\.[a-z]{2,}$/i.test(adminEmail) ||
-    adminEmail.length > 254
-  )
-    throw new Error('Enter an email address for the owner.');
   const workerName = String(input.workerName || '');
   if (!/^[a-z][a-z\d-]{0,40}[a-z\d]$/.test(workerName))
     throw new Error(
       'Use a Worker name of 2–42 lowercase letters, numbers or hyphens.',
     );
-  const timezone = String(input.timezone || 'UTC');
-  try {
-    new Intl.DateTimeFormat('en', { timeZone: timezone });
-  } catch {
-    throw new Error('Choose a valid time zone.');
-  }
   const siteUrl = origin(input.siteUrl),
     workerUrl = origin(input.workerUrl);
   if (product !== 'scheduler') {
@@ -97,6 +83,26 @@ export function settingsFor(input) {
     throw new Error('Scheduler serves its site and API at the same address.');
   if (product !== 'scheduler' && siteUrl === workerUrl)
     throw new Error('Use a separate API hostname for this product’s Worker.');
+  return { owner, repo, product, workerName, siteUrl, workerUrl };
+}
+export function settingsFor(input) {
+  const { product, owner, repo, siteUrl, workerUrl, workerName } =
+    hostingSettings(input);
+  const name = String(input.name || '').trim();
+  if (!name || name.length > 80 || /[\p{C}<>]/u.test(name))
+    throw new Error('Enter a plain-text display name up to 80 characters.');
+  const adminEmail = String(input.adminEmail || '').trim();
+  if (
+    !/^[a-z\d._%+-]+@[a-z\d.-]+\.[a-z]{2,}$/i.test(adminEmail) ||
+    adminEmail.length > 254
+  )
+    throw new Error('Enter an email address for the owner.');
+  const timezone = String(input.timezone || 'UTC');
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: timezone });
+  } catch {
+    throw new Error('Choose a valid time zone.');
+  }
   const publicBindings = {};
   for (const [key, pattern] of Object.entries({
     databaseId: /^[a-f0-9-]{36}$/i,
@@ -134,9 +140,7 @@ export function plan(input) {
     {
       label: 'Publish to GitHub',
       detail:
-        'Create a repository in ' +
-        s.owner +
-        ' after you choose Publish.',
+        'Create a repository in ' + s.owner + ' after you choose Publish.',
       url: github,
     },
     {

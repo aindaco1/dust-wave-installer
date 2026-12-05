@@ -102,6 +102,7 @@ export function isBusy() {
 export async function task({ target, progress, run }) {
   if (busy) return;
   busy = true;
+  const initiator = document.activeElement;
   const disabled = [
     ...document.querySelectorAll(
       'button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled])',
@@ -119,6 +120,8 @@ export async function task({ target, progress, run }) {
   } finally {
     busy = false;
     for (const control of disabled) control.disabled = false;
+    if (initiator?.isConnected && document.activeElement === document.body)
+      initiator.focus({ preventScroll: true });
   }
 }
 

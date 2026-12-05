@@ -1,4 +1,9 @@
 import { api } from './transport.mjs';
+import {
+  dnsForHostname,
+  pointsToPages,
+  addressesInUse,
+} from './cloudflare-hosting.mjs';
 import { ghApi } from './projects.mjs';
 import { run } from './runtime.mjs';
 
@@ -44,49 +49,29 @@ export async function configureGithubPages(
       throw new Error(
         'Set the custom domain in this repository’s GitHub Pages settings before adding its DNS record.',
       );
-    const account = connection.base.split('/').at(-1);
-    const cloudflare = 'https://api.cloudflare.com/client/v4/zones';
-    const options = { key: connection.key };
-    let suffix = host;
-    while (suffix.includes('.')) {
-      const zones = await request(
-        cloudflare + '?account.id=' + account + '&name=' + suffix,
-        options,
-      );
-      const zone = zones.result[0];
-      if (zone) {
-        const recordsUrl = cloudflare + '/' + zone.id + '/dns_records';
-        const rows = (await request(recordsUrl + '?name=' + host, options))
-          .result;
-        if (
-          rows.some(
-            (r) =>
-              r.type === 'CNAME' &&
-              r.content.toLowerCase().replace(/\.$/, '') === target,
-          )
-        )
-          return { message: 'The DNS record already points to GitHub Pages.' };
-        if (rows.some((r) => ['CNAME', 'A', 'AAAA'].includes(r.type)))
-          throw new Error(
-            'A DNS record already serves this hostname. Review it with your DNS provider before changing hosting.',
-          );
-        await request(recordsUrl, {
-          ...options,
-          method: 'POST',
-          json: {
-            type: 'CNAME',
-            name: host,
-            content: target,
-            ttl: 1,
-            proxied: false,
-          },
-        });
-        return {
-          message:
-            'The DNS record now points to GitHub Pages. Certificate issuance can take time.',
-        };
-      }
-      suffix = suffix.slice(suffix.indexOf('.') + 1);
+    const dns = await dnsForHostname(host, connection, request);
+    if (dns) {
+      if (pointsToPages(dns.records, target))
+        return { message: 'The DNS record already points to GitHub Pages.' };
+      if (addressesInUse(dns.records))
+        throw new Error(
+          'A DNS record already serves this hostname. Review it with your DNS provider before changing hosting.',
+        );
+      await request(dns.url, {
+        key: connection.key,
+        method: 'POST',
+        json: {
+          type: 'CNAME',
+          name: host,
+          content: target,
+          ttl: 1,
+          proxied: false,
+        },
+      });
+      return {
+        message:
+          'The DNS record now points to GitHub Pages. Certificate issuance can take time.',
+      };
     }
     throw new Error(
       'This account does not host the zone. Create the displayed CNAME with your DNS provider.',

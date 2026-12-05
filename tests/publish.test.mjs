@@ -10,7 +10,8 @@ test('GitHub publication honors chosen visibility once and preserves a resumed r
   t.after(() => rm(root, { recursive: true, force: true }));
   const { git } = await import('../src/runtime.mjs');
   const { settingsFor } = await import('../src/catalog.mjs');
-  const { publish } = await import('../src/projects.mjs');
+  const { publish, checkPublishedRepository } =
+    await import('../src/projects.mjs');
   for (const visibility of [undefined, 'public']) {
     const repo = visibility || 'private';
     const s = settingsFor({
@@ -36,10 +37,19 @@ test('GitHub publication honors chosen visibility once and preserves a resumed r
     await git(dir, 'commit', '-qm', 'Initial source');
     await git(root, 'init', '-q', '--bare', remote);
     let row;
-    const changes = [];
+    const changes = [],
+      patches = [];
+    let workflowEnabled = true;
     const api = {
       getRemote: () => remote,
-      github: async (path) => {
+      github: async (path, ...args) => {
+        if (path.endsWith('/actions/permissions'))
+          return { enabled: workflowEnabled, allowed_actions: 'all' };
+        if (args.includes('PATCH')) {
+          assert.deepEqual(args, ['-X', 'PATCH', '-f', 'default_branch=main']);
+          patches.push(path);
+          row.default_branch = 'main';
+        }
         assert.equal(path, 'repos/studio/' + repo);
         if (!row) throw Object.assign(new Error('missing'), { http: 404 });
         return row;
@@ -55,6 +65,8 @@ test('GitHub publication honors chosen visibility once and preserves a resumed r
         changes.push(args);
         row = {
           id: 4,
+          default_branch: 'trunk',
+          permissions: { admin: true },
           private: repo === 'private',
           description: args[args.indexOf('--description') + 1],
           html_url: 'https://github.com/studio/' + repo,
@@ -77,6 +89,23 @@ test('GitHub publication honors chosen visibility once and preserves a resumed r
         )
       ).message,
       new RegExp(repo + ' GitHub'),
+    );
+    assert.equal(patches.length, 1);
+    assert.match(
+      (await checkPublishedRepository(s, api.github)).message,
+      /confirmed main/,
+    );
+    row.default_branch = 'owner-branch';
+    workflowEnabled = false;
+    const review = await publish(s, api);
+    assert.match(review.message, /Select main/);
+    assert.match(review.message, /Review the Actions policy/);
+    assert.equal(row.default_branch, 'owner-branch');
+    assert.equal(patches.length, 1);
+    row = { ...row, id: 99 };
+    await assert.rejects(
+      checkPublishedRepository(s, api.github),
+      /identity changed/,
     );
     row = undefined;
     await assert.rejects(publish(s, api), /removed or access changed/);

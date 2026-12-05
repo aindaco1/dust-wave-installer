@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { toolkitNpm as npm, wranglerCli } from './cloudflare-login.mjs';
 import { tmpdir } from 'node:os';
 import { api } from './transport.mjs';
+import { checkWorkerHostname } from './cloudflare-hosting.mjs';
 import {
   cfConnection,
   installState,
@@ -35,57 +36,6 @@ const exists = (path) =>
     () => false,
   );
 
-async function preflightHostname(s, c, accountId) {
-  const host = new URL(s.workerUrl).hostname;
-  if (host.endsWith('.workers.dev')) {
-    const r = await api(c.base + '/workers/subdomain', { key: c.key });
-    if (host !== s.workerName + '.' + r.result.subdomain + '.workers.dev')
-      throw new Error(
-        'The Worker URL must match the selected Worker name and account subdomain.',
-      );
-  } else {
-    const rows = await api(
-      c.base + '/workers/domains?hostname=' + encodeURIComponent(host),
-      { key: c.key },
-    );
-    if (
-      rows.result.some((r) => r.hostname === host && r.service !== s.workerName)
-    )
-      throw new Error(
-        'This hostname belongs to another Worker. Choose a new hostname.',
-      );
-    if (!rows.result.some((r) => r.hostname === host)) {
-      let suffix = host;
-      while (suffix.includes('.')) {
-        const zones = await api(
-          'https://api.cloudflare.com/client/v4/zones?account.id=' +
-            accountId +
-            '&name=' +
-            suffix,
-          { key: c.key },
-        );
-        if (zones.result.length) {
-          const dns = await api(
-            'https://api.cloudflare.com/client/v4/zones/' +
-              zones.result[0].id +
-              '/dns_records?name=' +
-              host,
-            { key: c.key },
-          );
-          if (dns.result.some((r) => ['A', 'AAAA', 'CNAME'].includes(r.type)))
-            throw new Error(
-              'An existing DNS record serves the Worker hostname. Choose an unused hostname.',
-            );
-          return;
-        }
-        suffix = suffix.slice(suffix.indexOf('.') + 1);
-      }
-      throw new Error(
-        'The Worker hostname needs a DNS zone in the selected Cloudflare account.',
-      );
-    }
-  }
-}
 async function database(c, s, state) {
   const url = c.base + '/d1/database',
     name = s.workerName + '-sessions';
@@ -223,7 +173,7 @@ export async function deploy(i, s, dir, conn) {
     throw new Error(
       'Select the Cloudflare account originally used for this installation.',
     );
-  await preflightHostname(s, c, i.accountId);
+  await checkWorkerHostname(s, c);
   const id = installationId(s);
   const live = await workerSettings(s, c);
   if (live && !ownsWorker(s, live))

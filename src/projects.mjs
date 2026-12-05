@@ -211,7 +211,7 @@ export async function localProject(input) {
     );
   return { s, dir, receipt };
 }
-export async function install(input) {
+export async function install(input, { onboardingAccountId } = {}) {
   const s = settingsFor(input),
     recipe = await recipeFor(s.product);
   const dir = projectPath(s);
@@ -227,14 +227,19 @@ export async function install(input) {
   }
   await localProject(s);
   const state = await directory(join(home, '.state'));
-  await saveJson(
-    join(
-      state,
-      s.owner.toLowerCase() + '_' + s.repo.toLowerCase() + '.owner.json',
-    ),
-    s,
+  const ownerFile = join(
+    state,
+    s.owner.toLowerCase() + '_' + s.repo.toLowerCase() + '.owner.json',
   );
+  // Keep provider choices on this machine. The app receipt is portable and public.
+  const previous = await jsonFile(ownerFile, {});
+  const selectedAccount = onboardingAccountId || previous.onboardingAccountId;
+  const localOptions = selectedAccount
+    ? { onboardingAccountId: selectedAccount }
+    : {};
+  await saveJson(ownerFile, { ...s, ...localOptions });
   return {
+    ...localOptions,
     directory: dir,
     commit: (await git(dir, 'rev-parse', 'HEAD')).trim(),
     message:
@@ -264,6 +269,60 @@ async function stateFile(s) {
     s.owner.toLowerCase() + '_' + s.repo.toLowerCase() + '.json',
   );
 }
+async function repositoryReadiness(s, row, github) {
+  const slug = s.owner + '/' + s.repo;
+  const base = 'https://github.com/' + slug;
+  const notes = [];
+  const links = [{ label: 'Open repository', url: base }];
+  if (row.default_branch !== 'main' || !row.permissions?.admin) {
+    notes.push(
+      row.default_branch !== 'main'
+        ? 'Select main as the repository’s default branch in GitHub.'
+        : 'Confirm repository administrator access in GitHub to finish provider setup.',
+    );
+    links.push({ label: 'Open repository settings', url: base + '/settings' });
+  } else
+    notes.push(
+      'GitHub confirmed main is the default branch and you have administrator access.',
+    );
+  if (s.product !== 'scheduler') {
+    try {
+      const policy = await github('repos/' + slug + '/actions/permissions');
+      if (
+        !policy.enabled ||
+        (policy.allowed_actions && policy.allowed_actions !== 'all')
+      ) {
+        notes.push(
+          'Review the Actions policy for this repository so the Pages build can run.',
+        );
+        links.push({
+          label: 'Review Actions permissions',
+          url: base + '/settings/actions',
+        });
+      } else notes.push('GitHub Actions is enabled for publishing.');
+    } catch {
+      notes.push(
+        'Check Actions access in GitHub to finish static publishing setup.',
+      );
+      links.push({
+        label: 'Check Actions settings',
+        url: base + '/settings/actions',
+      });
+    }
+  }
+  return { message: notes.join(' '), links };
+}
+
+export async function checkPublishedRepository(s, github = ghApi) {
+  const state = await jsonFile(await stateFile(s), {});
+  if (!state.id) throw new Error('Publish this installation to GitHub first.');
+  const row = await github('repos/' + s.owner + '/' + s.repo);
+  if (row.id !== state.id)
+    throw new Error(
+      'The repository identity changed. Check the original installation in GitHub.',
+    );
+  return repositoryReadiness(s, row, github);
+}
 export async function publish(
   input,
   { github = ghApi, command = run, getRemote = remoteUrl } = {},
@@ -279,7 +338,8 @@ export async function publish(
     state = { marker: 'Dust Wave installation ' + randomUUID() };
     await saveJson(file, state);
   }
-  let row;
+  let row,
+    created = false;
   try {
     row = await github(path);
   } catch (e) {
@@ -301,6 +361,7 @@ export async function publish(
       { cwd: dir },
     );
     row = await github(path);
+    created = true;
   }
   if (row.id !== state.id && row.description !== state.marker)
     throw new Error(
@@ -315,13 +376,28 @@ export async function publish(
     throw new Error('This repository points to another GitHub project.');
   if (!previous) await git(dir, 'remote', 'add', 'origin', getRemote(s));
   await git(dir, 'push', '-u', 'origin', 'main');
+  row = await github(path);
+  if (row.id !== state.id)
+    throw new Error(
+      'The repository identity changed during publication. Check GitHub before continuing.',
+    );
+  if (
+    created &&
+    row.default_branch &&
+    row.default_branch !== 'main' &&
+    row.permissions?.admin
+  ) {
+    row = await github(path, '-X', 'PATCH', '-f', 'default_branch=main');
+  }
+  const readiness = await repositoryReadiness(s, row, github);
   return {
     message:
       'Published to your ' +
       (row.private ? 'private' : 'public') +
-      ' GitHub repository.',
+      ' GitHub repository. ' +
+      readiness.message,
     url: row.html_url,
-    links: [{ label: 'Open repository', url: row.html_url }],
+    links: readiness.links,
   };
 }
 export function changedPaths(oldTree, newTree) {
@@ -591,7 +667,13 @@ export async function installations() {
     const input = await jsonFile(join(state, name));
     try {
       const { s, dir } = await localProject(input);
-      result.push({ settings: s, directory: dir });
+      result.push({
+        settings: s,
+        directory: dir,
+        ...(input.onboardingAccountId && {
+          onboardingAccountId: input.onboardingAccountId,
+        }),
+      });
     } catch {
       /* A moved or removed local checkout is not a resumable setup. */
     }

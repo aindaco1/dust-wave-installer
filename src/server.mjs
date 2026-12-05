@@ -5,16 +5,17 @@ import { readFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { installServerDrain } from '@dustwave/node-core/server-drain';
 import { readJsonObject } from '@dustwave/worker-core/request-validation';
-import { descriptions, recipeFor, plan } from './catalog.mjs';
+import { descriptions, recipeFor, plan, destination } from './catalog.mjs';
 import { install, installations, publish, withUpdate } from './projects.mjs';
 import { connections, openBrowser } from './connections.mjs';
-import { provider } from './providers.mjs';
+import { provider, installState } from './providers.mjs';
 import { withInstallLock } from './operation-lock.mjs';
 import { publicError } from './runtime.mjs';
 
 const assets = new Map([
   ['/', 'index.html'],
   ['/app.js', 'app.js'],
+  ['/onboarding.js', 'onboarding.js'],
   ['/ui.js', 'ui.js'],
   ['/providers.js', 'providers.js'],
   ['/style.css', 'style.css'],
@@ -116,9 +117,24 @@ export async function launch({ port = 0, open = false } = {}) {
               case '/api/plan':
                 result = plan(input);
                 break;
-              case '/api/install':
-                result = await install(input);
+              case '/api/install': {
+                const accountId = input.onboardingAccountId;
+                const session = accountId
+                  ? conn.selectSetupAccount(accountId)
+                  : null;
+                if (session) {
+                  const state = await installState(destination(input));
+                  if (state.data.account && state.data.account !== accountId)
+                    throw new Error(
+                      'Select the Cloudflare account previously used to provision this installation.',
+                    );
+                }
+                result = await install(input, {
+                  onboardingAccountId: session ? accountId : undefined,
+                });
+                if (session) conn.linkSetupAccount(input, session);
                 break;
+              }
               case '/api/publish':
                 result = await publish(input);
                 break;

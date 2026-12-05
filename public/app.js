@@ -1,5 +1,12 @@
 import { api, button, el, field, help, isBusy, links, readForm, safeLink, task } from './ui.js';
 import { providerSetup } from './providers.js';
+import {
+  cloudflareGuide,
+  computerCheck,
+  detectedTimezone,
+  githubGuide,
+  timezoneField,
+} from './onboarding.js';
 
 const view = document.querySelector('#view');
 const notice = document.querySelector('#notice');
@@ -9,6 +16,8 @@ let products = [];
 let installs = [];
 let mode = 'install';
 let draft = {};
+let discovery = {};
+let customNames = new Set();
 let current = null;
 const colors = new Set(['portfolio', 'scheduler', 'store', 'pool']);
 const actions = {
@@ -86,18 +95,15 @@ function renderSteps(steps) {
 }
 function applyDraft() {
   try {
-    sessionStorage.setItem('dw-installer-draft', JSON.stringify(draft));
+    sessionStorage.setItem(
+      'dw-installer-draft',
+      JSON.stringify({ ...draft, customNames: [...customNames] }),
+    );
   } catch {
     /* Optional tab convenience. */
   }
 }
 function defaultDraft(p) {
-  let zone = 'UTC';
-  try {
-    zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-  } catch {
-    /* Use UTC. */
-  }
   return {
     product: p.id,
     name: '',
@@ -107,7 +113,7 @@ function defaultDraft(p) {
     siteUrl: '',
     workerName: '',
     workerUrl: '',
-    timezone: zone,
+    timezone: detectedTimezone() || 'UTC',
   };
 }
 function choose(focus = true) {
@@ -133,7 +139,11 @@ function choose(focus = true) {
         'aria-describedby': 'desc-' + p.id,
         on: {
           click: () => {
-            if (draft.product !== p.id) draft = defaultDraft(p);
+            if (draft.product !== p.id) {
+              draft = defaultDraft(p);
+              discovery = {};
+              customNames.clear();
+            }
             configure(p);
           },
         },
@@ -203,14 +213,22 @@ async function loadInstalls() {
     /* The catalog is still usable. */
   }
 }
-function slug(str) {
-  return str
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '')
-    .slice(0, 50)
+function suggestedNames(displayName, product) {
+  if (!displayName.trim()) return { repo: '', workerName: '' };
+  const slug =
+    displayName
+      .toLowerCase()
+      .normalize('NFKD')
+      .replace(/\p{M}/gu, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 50)
+      .replace(/-$/, '') || 'my-' + product;
+  const base = /^[a-z]/.test(slug) ? slug : product + '-' + slug;
+  const workerName = (base.length === 1 ? base + '-' + product : base)
+    .slice(0, 42)
     .replace(/-$/, '');
+  return { repo: slug, workerName };
 }
 function configure(p) {
   mode = 'install';
@@ -221,91 +239,116 @@ function configure(p) {
     'Choose the name and destinations for your copy. You’ll review these details before the installer creates the local repository.',
     true,
   );
-  const group = el('div', { class: 'form-grid' });
-  function add(config) {
-    group.append(field({ ...config, value: draft[config.name] || '' }));
-  }
-  add({ name: 'name', label: 'Site name', placeholder: 'e.g. Field Notes Studio', wide: true });
-  add({
-    name: 'owner',
-    label: 'GitHub owner',
+  const makeField = (name, label, config = {}) =>
+    field({ name, label, value: draft[name] || '', ...config });
+  const identity = el(
+    'div',
+    { class: 'form-grid' },
+    makeField('name', 'Site name', { placeholder: 'e.g. Field Notes Studio', wide: true }),
+    makeField('adminEmail', 'Email address for admin sign-in', {
+      type: 'email',
+      placeholder: 'you@your-domain.com',
+      more: 'The app uses this address for its owner or approved editor. Use an address you control.',
+    }),
+  );
+  const zone = timezoneField(draft.timezone);
+  identity.append(zone.item);
+  const repository = el(
+    'div',
+    { class: 'form-grid spaced' },
+    makeField('owner', 'GitHub owner', {
+      placeholder: 'e.g. field-notes',
+      more: 'Enter the GitHub username or organization that will own the repository.',
+    }),
+    makeField('repo', 'Repository name', {
+      placeholder: 'e.g. field-notes',
+      hint: 'Suggested from the site name. You can edit it before publishing.',
+    }),
+  );
+  const workerName = makeField('workerName', 'Cloudflare Worker name', {
     placeholder: 'e.g. field-notes',
-    more: 'Enter the GitHub username or organization that will own the repository.',
+    hint: 'Suggested from the site name. Use 2–42 lowercase letters, numbers or hyphens, starting with a letter.',
   });
-  add({
-    name: 'repo',
-    label: 'Repository name',
-    placeholder: 'e.g. field-notes',
-    hint: 'A new repository in the selected GitHub account.',
-  });
-  add({
-    name: 'adminEmail',
-    type: 'email',
-    label: 'Email address for admin sign-in',
-    placeholder: 'you@your-domain.com',
-    wide: true,
-    more: 'The app uses this address for its owner or approved editor. Use an address you control.',
-  });
-  add({
-    name: 'siteUrl',
-    type: 'url',
-    label: 'Public site address',
-    placeholder: 'https://your-domain.com',
-    wide: true,
-    hint:
-      p.id === 'scheduler'
-        ? 'Use the full HTTPS address for your Scheduler Worker with no path.'
-        : 'Use a custom domain or your root GitHub Pages address. For https://OWNER.github.io, name the repository OWNER.github.io.',
-  });
-  add({
-    name: 'workerName',
-    label: 'Cloudflare Worker name',
-    placeholder: 'e.g. field-notes',
-    hint: 'Lowercase letters, numbers and hyphens.',
-  });
-  add({
-    name: 'timezone',
-    label: 'Time zone',
-    placeholder: 'America/Denver',
-    hint: 'Use a region/city name for local times.',
-  });
-  if (p.id !== 'scheduler')
-    add({
-      name: 'workerUrl',
+  const addresses = el(
+    'div',
+    { class: 'form-grid spaced' },
+    makeField('siteUrl', 'Public site address', {
       type: 'url',
-      label: 'Worker address',
-      placeholder: 'https://api.your-domain.com',
+      placeholder: 'https://your-domain.com',
       wide: true,
-      more: 'The Worker handles your app’s private operations. Use its HTTPS custom domain or the workers.dev address for your Cloudflare account.',
-    });
-  const form = el(
-    'form',
-    { autocomplete: 'off' },
-    panel('Installation settings', group),
+      hint:
+        p.id === 'scheduler'
+          ? 'Use the full HTTPS address for your Scheduler Worker with no path.'
+          : 'Use a custom domain or the root GitHub Pages address for your account.',
+    }),
+  );
+  if (p.id !== 'scheduler')
+    addresses.append(
+      makeField('workerUrl', 'Worker address', {
+        type: 'url',
+        wide: true,
+        placeholder: 'https://api.your-domain.com',
+        more: 'The Worker handles your app’s private operations. Use its HTTPS custom domain or the workers.dev address for your Cloudflare account.',
+      }),
+    );
+  const form = el('form', { autocomplete: 'off' });
+  function read() {
+    const values = { product: p.id };
+    for (const input of form.querySelectorAll('input[name]'))
+      values[input.name] = input.value.trim();
+    values.timezone = zone.value();
+    if (p.id === 'scheduler') values.workerUrl = values.siteUrl;
+    return values;
+  }
+  function save() {
+    draft = read();
+    applyDraft();
+  }
+  const apply = (values) => {
+    for (const [key, value] of Object.entries(values)) {
+      form.elements[key].value = value;
+      if (key === 'repo') customNames.add(key);
+    }
+    save();
+    gh.changed();
+    cf.changed();
+  };
+  const settingsForGuide = () => (form.isConnected ? read() : draft);
+  const gh = githubGuide(discovery, settingsForGuide, apply, repository);
+  const cf = cloudflareGuide(p.id, discovery, settingsForGuide, apply, {
+    workerName,
+    addresses,
+  });
+  form.append(
+    panel('Installation settings', identity),
+    gh.section,
+    cf.section,
     el(
       'div',
       { class: 'stack' },
       el('button', { type: 'submit', class: 'button' }, 'Review installation'),
     ),
   );
-  let previousSlug = slug(draft.name || '');
   form.addEventListener('input', (event) => {
-    if (event.target.name === 'name') {
-      const now = slug(event.target.value);
-      for (const key of ['repo', 'workerName'])
-        if (!form.elements[key].value || form.elements[key].value === previousSlug)
-          form.elements[key].value = now;
-      previousSlug = now;
+    const key = event.target.name;
+    if (key === 'repo' || key === 'workerName') {
+      if (event.target.value) customNames.add(key);
+      else customNames.delete(key);
     }
-    draft = { product: p.id, ...readForm(form) };
-    if (p.id === 'scheduler') draft.workerUrl = draft.siteUrl;
-    applyDraft();
+    if (key === 'name') {
+      const suggestions = suggestedNames(event.target.value, p.id);
+      for (const [key, value] of Object.entries(suggestions)) {
+        if (!customNames.has(key)) form.elements[key].value = value;
+      }
+    }
+    if (!key && !zone.item.contains(event.target)) return;
+    save();
+    if (['name', 'owner', 'repo'].includes(key)) gh.changed();
+    if (['name', 'owner', 'repo', 'workerName', 'siteUrl', 'workerUrl'].includes(key)) cf.changed();
   });
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    draft = { product: p.id, ...readForm(form) };
-    if (p.id === 'scheduler') draft.workerUrl = draft.siteUrl;
-    applyDraft();
+    save();
     const settings = { ...draft };
     task({
       target: notice,
@@ -319,20 +362,25 @@ function configure(p) {
   const side = el(
     'aside',
     { class: 'sidebar' },
-    el('h2', {}, 'Your installation'),
-    el('p', {}, p.description || actions[p.id]),
+    el('h2', {}, 'Tools on your computer'),
     el(
       'p',
       {},
-      'The installer prepares a fresh local copy with sample content. Publishing and provider setup are separate steps.',
+      'Git creates the local copy. GitHub CLI connects it to your GitHub account. Worker deployment also uses npm, included with Node.js.',
     ),
+    computerCheck(p.id),
+    links([
+      { label: 'Install Git', url: 'https://git-scm.com/install/' },
+      { label: 'Install GitHub CLI', url: 'https://cli.github.com/' },
+      { label: 'Install Node.js and npm', url: 'https://nodejs.org/en/download' },
+    ]),
     p.version ? el('p', { class: 'code' }, 'Release ' + p.version) : null,
   );
   view.append(
     back('All apps', () => choose()),
     stages(1),
     intro,
-    el('div', { class: 'book' }, form, side),
+    el('div', { class: 'book configure' }, side, form),
   );
   focusTitle();
 }
@@ -384,7 +432,10 @@ function review(p, settings, plan) {
       progress:
         'Preparing your local repository. Leave the installer open while it copies and checks the release…',
       run: async () => {
-        const data = await api('POST', 'install', settings);
+        const data = await api('POST', 'install', {
+          ...settings,
+          ...(discovery.accountId ? { onboardingAccountId: discovery.accountId } : {}),
+        });
         await loadInstalls();
         handoff(p, settings, data);
       },
@@ -524,7 +575,7 @@ function handoff(p, settings, data) {
       el('div', { class: 'stack spaced' }, publishButton),
       result,
     ),
-    providerSetup(settings),
+    providerSetup(settings, data.onboardingAccountId || ''),
     panel(
       'After deployment',
       el(
@@ -673,7 +724,15 @@ document.addEventListener('keydown', (event) => {
 });
 try {
   const saved = JSON.parse(sessionStorage.getItem('dw-installer-draft') || 'null');
-  if (saved && typeof saved === 'object') draft = saved;
+  if (saved && typeof saved === 'object') {
+    const { customNames: edited, ...values } = saved;
+    draft = values;
+    const suggestions = suggestedNames(String(values.name || ''), values.product);
+    const inferred = Object.keys(suggestions).filter(
+      (key) => values[key] && values[key] !== suggestions[key],
+    );
+    customNames = new Set(Array.isArray(edited) ? edited : inferred);
+  }
 } catch {
   /* A fresh form is always usable. */
 }

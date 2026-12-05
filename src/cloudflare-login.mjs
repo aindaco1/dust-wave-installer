@@ -2,7 +2,7 @@ import { access } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join, delimiter } from 'node:path';
 import { run, home, directory } from './runtime.mjs';
-import { api } from './transport.mjs';
+import { cloudflareList } from './cloudflare-hosting.mjs';
 
 export async function toolkitNpm(cwd, args) {
   if (process.platform !== 'win32')
@@ -79,12 +79,12 @@ export async function cloudflareLogin() {
     throw new Error(
       'Cloudflare login did not return an OAuth session. Use a scoped token instead.',
     );
-  const res = await api(
-    'https://api.cloudflare.com/client/v4/accounts?per_page=50',
-    { key: auth.token },
+  return { token: auth.token, accounts: await cloudflareAccounts(auth.token) };
+}
+export async function cloudflareAccounts(token) {
+  const rows = await cloudflareList(
+    'https://api.cloudflare.com/client/v4/accounts',
+    token,
   );
-  return {
-    token: auth.token,
-    accounts: res.result.map(({ id, name }) => ({ id, name })),
-  };
+  return rows.map(({ id, name }) => ({ id, name }));
 }

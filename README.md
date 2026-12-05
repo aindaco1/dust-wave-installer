@@ -19,7 +19,10 @@ npm start
 
 ## Install a product
 
-Choose an app, enter your GitHub owner and new repository name, then review the site and Worker addresses. **Create local repository** produces a clean Git history. **Publish** creates a GitHub repository with the visibility you choose. Private is the default. A public repository exposes its source and content files, including the Portfolio editor draft. The generated project includes its own README and pinned dependencies.
+1. Choose an app and give it a name. The installer suggests a repository and Worker name and detects this device’s time zone. Pick another zone from the list if your business uses a different one. **Check this computer** lists missing tools.
+2. Choose **Create a GitHub account** if needed. Return after verifying your email, sign in, and choose **Find GitHub accounts**. Select yourself or an organization where you can create a repository. **Check repository name** checks GitHub before publishing and offers an alternative if the name is taken.
+3. Connect Cloudflare and choose an account to see its active domains and its registered Workers subdomain. Select an address and check it against existing Workers and DNS records. For Scheduler, one address serves the site and booking API. For Portfolio, Pool and Store, choose a GitHub Pages site address and a separate Worker address. You can also enter addresses manually.
+4. Review the setup, then choose **Create local installation**. **Publish** creates the repository in your account, checks the default branch and administrator access, and checks Actions for sites that use Pages. Private is the default. A public repository exposes its files, including Portfolio editor drafts and uploaded media. The generated repository has a clean history, its own README and pinned dependencies.
 
 | Product | Hosting and setup | What you receive |
 | --- | --- | --- |
@@ -34,7 +37,7 @@ Use **Continue setup** to return to a local installation. Each provider action e
 
 ## What the launcher stores
 
-Local projects live under `~/Dust Wave Installations/<owner>/<repo>`. The private `.state` directory beside them records resume settings and resource IDs. `.sources` caches pinned public source revisions. Set `DUST_WAVE_INSTALLER_HOME` to choose another directory before starting the launcher. Each Git repository contains a versioned receipt under `.dust-wave/install.json`. The owner’s editor sign-in address stays outside this receipt.
+Local projects live under `~/Dust Wave Installations/<owner>/<repo>`. The private `.state` directory beside them records resume settings, the selected account ID and resource IDs. Reconnect to Cloudflare after restarting the launcher. The discovery token stays in the launcher session. `.sources` caches pinned public source revisions. Set `DUST_WAVE_INSTALLER_HOME` to choose another directory before starting the launcher. Each Git repository contains a versioned receipt under `.dust-wave/install.json`. The owner’s editor sign-in address stays outside this receipt.
 
 The launcher listens on loopback. Its API requires the private token issued for that launch. Provider credentials entered in the wizard stay local until the chosen action sends them to the intended provider. Worker deployment passes secrets through a temporary private file. GitHub and Wrangler manage their own local login sessions. Enabling the commerce Worker deployment workflow explicitly stores a separate Cloudflare token in the owner’s GitHub Actions secrets.
 

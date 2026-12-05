@@ -851,3 +851,45 @@ code,
 .last-action:empty {
   display: none;
 }
+
+.guide > .resource {
+  display: inline-block;
+  margin-top: 7px;
+}
+.guide > .field,
+.guide > .address-root,
+.guide-preview {
+  margin-top: 16px;
+}
+.guide-preview,
+.address-root,
+.token-entry {
+  background: #f3f6ee;
+  border-radius: 5px;
+  padding: 12px 14px;
+}
+.address-root .button {
+  margin-top: 9px;
+}
+.choice-line {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 12px 0;
+}
+.choice-line .field {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+[hidden] {
+  display: none !important;
+}
+@media (min-width: 851px) {
+  .configure > .sidebar {
+    grid-area: 1 / 2;
+  }
+  .configure > form {
+    grid-area: 1 / 1;
+  }
+}

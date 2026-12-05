@@ -5,11 +5,13 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { onboardingFixture, exerciseOnboarding } from './onboarding-browser.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const require = createRequire(import.meta.url);
-const { chromium } = require('playwright');
+const { chromium, webkit } = require('playwright');
 const axe = require.resolve('axe-core/axe.min.js');
-const browser = await chromium.launch({ headless: true });
+const engine = process.env.DUST_WAVE_UI_ENGINE === 'webkit' ? webkit : chromium;
+const browser = await engine.launch();
 const calls = [];
 let latest = null;
 let vstatus = 'review';
@@ -77,7 +79,7 @@ const server = createServer(async (req, res) => {
           url: 'https://github.com/example/notes/pull/1',
         };
       else if (path === '/api/provider')
-        result = {
+        result = onboardingFixture(data) || {
           message: 'Received ' + data.action,
           ...(data.action === 'cloudflare-connect'
             ? { accounts: [{ id: '0'.repeat(32), name: 'Example Studio' }] }
@@ -109,7 +111,7 @@ const server = createServer(async (req, res) => {
   } else
     try {
       const name = path === '/' ? 'index.html' : path.slice(1);
-      assert(['index.html', 'app.js', 'ui.js', 'providers.js', 'style.css'].includes(name));
+      assert(/^(index\.html|[a-z][a-z-]*\.js|style\.css)$/.test(name));
       const ext = name.split('.').pop();
       res.writeHead(200, {
         'Content-Type': { html: 'text/html', js: 'text/javascript', css: 'text/css' }[ext],
@@ -129,9 +131,9 @@ const page = await browser.newPage({ viewport: { width: 1240, height: 800 } });
 const pageErrors = [];
 page.on('pageerror', (e) => pageErrors.push(e.message));
 const checks = [];
-async function accessibility(stage) {
-  await page.addScriptTag({ path: axe });
-  const report = await page.evaluate(() =>
+async function accessibility(stage, subject = page) {
+  await subject.addScriptTag({ path: axe });
+  const report = await subject.evaluate(() =>
     axe.run(document, {
       runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] },
     }),
@@ -148,7 +150,8 @@ try {
   assert.equal(new URL(page.url()).hash, '');
   await accessibility('desktop catalog');
   if (output) await page.screenshot({ path: join(output, 'catalog.png') });
-  await page.keyboard.press('Tab');
+  // macOS WebKit uses Option-Tab for links when system keyboard navigation is at its default.
+  await page.keyboard.press(engine === webkit && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab');
   assert.equal(await page.evaluate(() => document.activeElement.className), 'skip');
   await page.getByRole('button', { name: 'Set up Portfolio', exact: true }).click();
   await accessibility('installation settings');
@@ -191,6 +194,9 @@ try {
   await page.getByRole('button', { name: 'Publish private repository' }).click();
   await page.getByText('Published private repository.').waitFor();
   assert.equal(calls.find((c) => c.path === '/api/publish').data.visibility, 'private');
+  await page.locator('summary').getByText('GitHub connection', { exact: true }).click();
+  await page.getByRole('button', { name: 'Check repository settings', exact: true }).click();
+  await page.getByText('Received github-repo-settings', { exact: true }).waitFor();
   assert.equal(calls.find((c) => c.path === '/api/install').data.visibility, undefined);
   assert.equal(await page.getByText('Stripe test webhook').count(), 0);
   await page.getByText('Point the site address to Pages', { exact: true }).click();
@@ -387,6 +393,7 @@ try {
   await page.reload();
   await page.getByRole('heading', { name: 'Choose an app' }).waitFor();
   assert.equal(new URL(page.url()).hash, '');
+  await exerciseOnboarding({ browser, origin, token, calls, accessibility, checks });
   assert.deepEqual(pageErrors, []);
   checks.push(
     'API authorization verified on ' + calls.length + ' requests; zero browser exceptions.',

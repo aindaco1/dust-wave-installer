@@ -193,7 +193,7 @@ function panel(settings, definition, onResult) {
   );
 }
 
-export function providerSetup(settings) {
+export function providerSetup(settings, onboardingAccountId = '') {
   const repoUrl =
     'https://github.com/' +
     encodeURIComponent(settings.owner) +
@@ -218,6 +218,11 @@ export function providerSetup(settings) {
           id: 'github-login',
           label: 'Sign in to GitHub',
           progress: 'Preparing GitHub device authorization…',
+        },
+        {
+          id: 'github-repo-settings',
+          label: 'Check repository settings',
+          progress: 'Reading the published repository’s settings…',
         },
       ],
     },
@@ -300,7 +305,10 @@ export function providerSetup(settings) {
     {
       title: 'Connect Resend',
       text: 'Authorize temporary full-access setup to configure a sending domain and create a sending-only key for the app. You can also enter your own keys in the steps below.',
-      links: [link('Manage domains in Resend', providerUrls.domains)],
+      links: [
+        link('Create a Resend account', 'https://resend.com/signup'),
+        link('Manage domains in Resend', providerUrls.domains),
+      ],
       actions: [
         {
           id: 'resend-connect',
@@ -474,6 +482,8 @@ export function providerSetup(settings) {
         },
       ],
       links: [
+        link('Create a Stripe account', 'https://dashboard.stripe.com/register'),
+        link('Set up a Stripe sandbox', 'https://docs.stripe.com/sandboxes/dashboard/manage'),
         link('Open Stripe test API keys', providerUrls.stripe),
         link('Open test webhooks', providerUrls.stripeEndpoints),
       ],
@@ -534,6 +544,10 @@ export function providerSetup(settings) {
     }
   }
   for (const def of definitions) panels.append(panel(settings, def, onResult));
+  if (onboardingAccountId) {
+    for (const input of panels.querySelectorAll('input[name="accountId"]'))
+      input.value = onboardingAccountId;
+  }
   const reusable = new Set(['accountId', 'cloudflareToken', 'stripeKey', 'domain']);
   panels.addEventListener('input', (event) => {
     const source = event.target;
@@ -571,8 +585,12 @@ export function providerSetup(settings) {
             new URL('/api/admin/callback/zoom', settings.siteUrl).href,
           ),
           links([
-            link('Google OAuth clients', providerUrls.google),
-            link('Zoom app creation', providerUrls.zoom),
+            link(
+              'Enable Google Calendar API',
+              'https://console.cloud.google.com/apis/library/calendar-json.googleapis.com',
+            ),
+            link('Set up a Google web client', providerUrls.google),
+            link('Create a Zoom app (optional)', providerUrls.zoom),
           ]),
         )
       : null,

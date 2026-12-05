@@ -56,6 +56,10 @@ try {
   assert.equal(page.status, 200);
   assert.match(await page.text(), /Dust Wave Installer/u);
   const token = new URLSearchParams(url.hash.slice(1)).get('token');
+  const onboarding = await fetch(url.origin + '/onboarding.js');
+  assert.equal(onboarding.status, 200);
+  assert.match(onboarding.headers.get('content-type'), /javascript/);
+  assert.match(await onboarding.text(), /export function timezoneField/);
   const response = await fetch(url.origin + '/api/catalog', { headers: { Authorization: 'Bearer ' + token } });
   assert.equal(response.status, 200);
   const { products } = await response.json();
