@@ -8,7 +8,7 @@ Set up Portfolio, Scheduler, Store or Pool in your own GitHub and Cloudflare acc
 
 1. Sign in to GitHub or [create an account](https://github.com/signup). For this private release, use an account with read access to the installer repository. Choose **Create codespace** or resume the one you used before. GitHub prepares the setup tools in a private online workspace.
 2. Open the installer link in the workspace’s **.local/OPEN-INSTALLER.md** start file. Choose an app, name the site, and approve the GitHub connection. The wizard uses your signed-in account, suggests a repository name and detects your time zone. Check the suggested admin email or enter the address you want to use.
-3. Connect Cloudflare. Choose from your domains or an available provider address, then review where the site will live. Most owners can leave the repository and Worker names as suggested. For sites on GitHub Pages, a public repository works on GitHub Free. Private Pages requires an eligible plan. Public Portfolio repositories expose saved drafts and uploads.
+3. Connect Cloudflare. Choose from your domains or an available provider address, then review where the site will live. Most owners can leave the repository and Worker names as suggested. For sites on GitHub Pages, a public repository works on GitHub Free. Private Pages requires an eligible plan. Before choosing a public repository, review [what people can see on GitHub](#what-people-can-see-on-github).
 4. Confirm creation. The installer creates the repository on GitHub and shows its actual name and link. Complete the service steps for your app to deploy it. Open the **admin dashboard** and bookmark it. The repository’s About section also links to the dashboard. Use it for bookings, orders, campaigns or portfolio edits.
 
 You can stop the Codespace after setup. GitHub and Cloudflare keep hosting your site. To resume an unfinished installation, reopen the same Codespace. Deleting it removes its setup progress and workspace credentials. GitHub applies your account’s Codespaces allowances and charges. [Manage Codespaces](https://github.com/codespaces) · [GitHub Codespaces billing](https://docs.github.com/en/billing/concepts/product-billing/github-codespaces)
@@ -35,6 +35,17 @@ Use the generated project’s release instructions to replace samples and config
 ## Optional desktop setup
 
 For an editable copy on your own computer, extract the desktop archive and open **Launch Dust Wave Installer**. It includes Node for the wizard. The desktop path uses Git, GitHub CLI, npm, and Ruby and Bundler for the builds that require them. It keeps projects under `~/Dust Wave Installations/<owner>/<repo>`. To run from source, clone this repository with its submodules and run `npm ci` followed by `npm start` with a supported patched Node release. [Desktop releases](https://github.com/aindaco1/dust-wave-installer/releases)
+
+## What people can see on GitHub
+
+Anyone can read files saved to a public GitHub repository, even before they appear on your website. Editing or deleting a file can leave an earlier version visible in Git history.
+
+- **Pool.** Saving a campaign draft or uploading campaign media can make it visible on GitHub before you publish. Email addresses entered as campaign report recipients can also appear there. [Pool FAQ](https://thepool.fund/docs/#who-can-see-my-campaign-draft-on-github)
+- **Store.** A product saved as a draft can already be readable on GitHub, along with catalog media uploaded to the repository. The product file can also contain the email addresses you enter for daily reports. Paid download files are delivered from the store’s private R2 bucket.
+- **Portfolio.** Saving a draft writes it to GitHub. Uploaded images, videos and PDFs can be readable there before you publish them on the site.
+- **Scheduler.** Public configuration includes the site’s display name and time zone. Scheduler stores bookings in the owner’s Cloudflare account and keeps calendar credentials with the Worker.
+
+For Store and Pool reports, choose a project email address you are comfortable sharing publicly.
 
 ## Where setup information goes
 

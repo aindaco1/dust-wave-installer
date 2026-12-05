@@ -724,6 +724,11 @@ function review(p, settings, plan, resume) {
   focusTitle();
 }
 function repositoryVisibility(settings) {
+  const repositoryContents = {
+    pool: 'Saved campaign drafts, uploaded campaign media and campaign report recipients’ email addresses can be visible on GitHub before you publish.',
+    store: 'Draft products, uploaded catalog media and daily-report recipients’ email addresses can be visible on GitHub before you publish.',
+    portfolio: 'Saved drafts and uploaded media can be visible on GitHub before you publish.',
+  };
   const visibility = el(
     'select',
     { id: 'publish-visibility', name: 'visibility', 'aria-describedby': 'visibility-hint' },
@@ -747,9 +752,8 @@ function repositoryVisibility(settings) {
         (settings.product !== 'scheduler'
           ? 'On GitHub Free, choose Public to publish with GitHub Pages. Private Pages requires an eligible GitHub plan. '
           : '') +
-          (settings.product === 'portfolio'
-            ? 'A public repository exposes every committed file, including saved editor drafts and uploaded media.'
-            : 'A public repository exposes every committed file.'),
+          'Anyone can read files and their history in a public repository.' +
+          (repositoryContents[settings.product] ? ' ' + repositoryContents[settings.product] : ''),
       ),
     ),
   };

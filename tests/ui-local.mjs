@@ -147,6 +147,10 @@ async function exerciseInstall(name) {
   assert.equal(await githubPages.count(), product === 'scheduler' ? 0 : 1);
   assert.equal(await dns.count(), product === 'scheduler' || rootPages ? 0 : 1);
   assert.equal(await page.getByLabel('Visibility for the new repository').inputValue(), 'private');
+  const disclosure = await page.locator('#visibility-hint').innerText();
+  assert.match(disclosure, /history in a public repository/);
+  if (product === 'pool') assert.match(disclosure, /campaign drafts.*campaign media.*report recipients’ email addresses/);
+  if (product === 'store') assert.match(disclosure, /Draft products.*catalog media.*report recipients’ email addresses/);
   if (product !== 'scheduler') {
     await githubPages.click();
     assert.equal(

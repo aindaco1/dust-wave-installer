@@ -192,7 +192,7 @@ try {
   assert.equal(await page.getByLabel('Visibility for the new repository').inputValue(), 'private');
   await page
     .getByText(
-      'A public repository exposes every committed file, including saved editor drafts and uploaded media.',
+      'Saved drafts and uploaded media can be visible on GitHub before you publish.',
       { exact: false },
     )
     .waitFor();
