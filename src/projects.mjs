@@ -211,6 +211,9 @@ export async function localProject(input) {
     );
   return { s, dir, receipt };
 }
+export function ownerSettingsFile(s) {
+  return join(home, '.state', s.owner.toLowerCase() + '_' + s.repo.toLowerCase() + '.owner.json');
+}
 export async function install(input, { onboardingAccountId } = {}) {
   const s = settingsFor(input),
     recipe = await recipeFor(s.product);
@@ -226,11 +229,8 @@ export async function install(input, { onboardingAccountId } = {}) {
     }
   }
   await localProject(s);
-  const state = await directory(join(home, '.state'));
-  const ownerFile = join(
-    state,
-    s.owner.toLowerCase() + '_' + s.repo.toLowerCase() + '.owner.json',
-  );
+  await directory(join(home, '.state'));
+  const ownerFile = ownerSettingsFile(s);
   // Keep provider choices on this machine. The app receipt is portable and public.
   const previous = await jsonFile(ownerFile, {});
   const selectedAccount = onboardingAccountId || previous.onboardingAccountId;

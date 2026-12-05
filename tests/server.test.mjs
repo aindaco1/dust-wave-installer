@@ -57,7 +57,7 @@ test('Resend discovery and retry find an existing domain and read its current DN
       id: 'demo',
       status,
       records: [
-        { name: 'send', type: 'MX', priority: 10, value: 'mx.example.org' },
+        { record: 'SPF', name: 'send', type: 'MX', priority: 10, value: 'mx.example.org' },
       ],
     });
   });

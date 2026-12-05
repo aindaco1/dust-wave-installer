@@ -8,8 +8,7 @@ test('sandbox webhooks verify the installation and active deployment before writ
   const root = await mkdtemp(join(tmpdir(), 'dw-provider-'));
   process.env.DUST_WAVE_INSTALLER_HOME = root;
   t.after(() => rm(root, { recursive: true, force: true }));
-  const { provider, installState } =
-    await import('../src/providers.mjs');
+  const { provider, installState } = await import('../src/providers.mjs');
   const { settingsFor, installationId } = await import('../src/catalog.mjs');
   const s = settingsFor({
     owner: 'studio',
@@ -42,6 +41,8 @@ test('sandbox webhooks verify the installation and active deployment before writ
   const calls = [];
   let owner = 'elsewhere',
     revision = 'release-1',
+    mode = 'test',
+    hasSecret = false,
     endpoint;
   t.mock.method(globalThis, 'fetch', async (address, opts) => {
     const url = new URL(address);
@@ -49,7 +50,15 @@ test('sandbox webhooks verify the installation and active deployment before writ
     calls.push([opts.method, url.hostname, path]);
     let result;
     if (path.endsWith('/settings'))
-      result = { bindings: [{ name: 'DUST_WAVE_INSTALL_ID', text: owner }] };
+      result = {
+        bindings: [
+          { name: 'DUST_WAVE_INSTALL_ID', text: owner },
+          { name: 'APP_MODE', text: mode },
+          ...(hasSecret
+            ? [{ name: 'STRIPE_WEBHOOK_SECRET_TEST', type: 'secret_text' }]
+            : []),
+        ],
+      };
     else if (path.endsWith('/deployments'))
       result = { deployments: [{ id: revision }] };
     else if (path.endsWith('/secrets')) {
@@ -59,13 +68,21 @@ test('sandbox webhooks verify the installation and active deployment before writ
         text: 'whsec_fixture',
       });
       revision = 'release-2';
+      hasSecret = true;
       result = {};
-    } else if (path.endsWith('/webhook_endpoints') && opts.method === 'GET')
-      return Response.json({ data: [], has_more: false });
+    } else if (path === '/v1/account')
+      return Response.json({ object: 'account', id: 'acct_fixture' });
+    else if (path.endsWith('/webhook_endpoints') && opts.method === 'GET')
+      return Response.json({
+        data: endpoint ? [endpoint] : [],
+        has_more: false,
+      });
     else if (path.endsWith('/webhook_endpoints') && opts.method === 'POST') {
       endpoint = {
         id: 'we_fixture',
         livemode: false,
+        status: 'enabled',
+        api_version: opts.body.get('api_version'),
         url: opts.body.get('url'),
         enabled_events: opts.body.getAll('enabled_events[]'),
         metadata: { installer: opts.body.get('metadata[installer]') },
@@ -83,6 +100,9 @@ test('sandbox webhooks verify the installation and active deployment before writ
   assert.equal(calls.length, 0);
   await assert.rejects(provider(input), /Worker changed/);
   owner = installationId(s);
+  mode = 'live';
+  await assert.rejects(provider(input), /test mode/);
+  mode = 'test';
   revision = 'external-edit';
   await assert.rejects(provider(input), /Worker changed/);
   assert.ok(

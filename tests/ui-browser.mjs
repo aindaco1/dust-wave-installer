@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { onboardingFixture, exerciseOnboarding } from './onboarding-browser.mjs';
+import { googleFixture, exerciseGoogleCalendar } from './google-calendar-browser.mjs';
+import { emailPaymentsFixture, exerciseResend, exerciseStripe } from './email-payments-browser.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const require = createRequire(import.meta.url);
 const { chromium, webkit } = require('playwright');
@@ -79,25 +81,23 @@ const server = createServer(async (req, res) => {
           url: 'https://github.com/example/notes/pull/1',
         };
       else if (path === '/api/provider')
-        result = onboardingFixture(data) || {
-          message: 'Received ' + data.action,
-          ...(data.action === 'cloudflare-connect'
-            ? { accounts: [{ id: '0'.repeat(32), name: 'Example Studio' }] }
-            : {}),
-          ...(data.action === 'github-manifest'
-            ? { url: origin + '/connect/github/fixture123' }
-            : {}),
-          ...(data.action === 'resend-connect'
-            ? { url: 'https://resend.com/oauth/authorize?state=fixture' }
-            : {}),
-          ...(data.action === 'turnstile'
-            ? { siteKey: 'test-site-key', turnstileSecret: 'test-secret-key' }
-            : {}),
-          records:
-            data.action === 'email-verify'
-              ? [{ type: 'TXT', name: 'dkim', value: 'test=example' }]
-              : [],
-        };
+        result = onboardingFixture(data) ||
+          googleFixture(data) ||
+          emailPaymentsFixture(data) || {
+            message: 'Received ' + data.action,
+            ...(data.action === 'cloudflare-connect'
+              ? { accounts: [{ id: '0'.repeat(32), name: 'Example Studio' }] }
+              : {}),
+            ...(data.action === 'github-manifest'
+              ? { url: origin + '/connect/github/fixture123' }
+              : {}),
+            ...(data.action === 'resend-connect'
+              ? { url: 'https://resend.com/oauth/authorize?state=fixture' }
+              : {}),
+            ...(data.action === 'turnstile'
+              ? { siteKey: 'test-site-key', turnstileSecret: 'test-secret-key' }
+              : {}),
+          };
       else {
         res.statusCode = 404;
         result = { error: 'Missing route' };
@@ -214,41 +214,7 @@ try {
     await page.getByRole('link', { name: 'Approve publishing on GitHub' }).getAttribute('href'),
     origin + '/connect/github/fixture123',
   );
-  await page.locator('summary').getByText('Connect Resend', { exact: true }).click();
-  await page.getByRole('button', { name: 'Connect Resend', exact: true }).click();
-  assert.equal(
-    await page.getByRole('link', { name: 'Authorize in Resend' }).getAttribute('href'),
-    'https://resend.com/oauth/authorize?state=fixture',
-  );
-  await page.getByText('Email sending domain', { exact: true }).click();
-  const email = page
-    .locator('details')
-    .filter({ has: page.locator('summary').getByText('Email sending domain', { exact: true }) });
-  await email.getByLabel('Sending domain', { exact: true }).fill('example.com');
-  await email
-    .getByLabel('Resend setup key (if using a key)', { exact: true })
-    .fill('secret-browser-fixture');
-  await email.getByRole('button', { name: 'Check domain verification' }).click();
-  await page.getByText('Received email-verify').waitFor();
-  assert.equal(
-    await page.evaluate(() => JSON.stringify(sessionStorage).includes('secret-browser-fixture')),
-    false,
-  );
-  await page.getByText('Apply email DNS records', { exact: true }).click();
-  const dns = page
-    .locator('details.provider')
-    .filter({ has: page.getByText('Apply email DNS records', { exact: true }) });
-  await dns.getByLabel('Cloudflare account ID', { exact: true }).fill('0'.repeat(32));
-  await dns.getByLabel('Cloudflare setup token', { exact: true }).fill('fixture');
-  await dns.getByLabel('Sending domain', { exact: true }).fill('other.example.com');
-  await dns.getByRole('button', { name: 'Add reviewed records' }).click();
-  await dns
-    .getByText('Find your sending domain and review its records above before applying DNS changes.')
-    .waitFor();
-  assert.equal(calls.filter((item) => item.data.action === 'email-dns').length, 0);
-  await dns.getByLabel('Sending domain', { exact: true }).fill('example.com');
-  await dns.getByRole('button', { name: 'Add reviewed records' }).click();
-  await dns.getByText('Received email-dns').waitFor();
+  await exerciseResend(page, calls, accessibility);
   await page.getByRole('button', { name: 'Check for updates', exact: true }).click();
   await page.getByRole('button', { name: 'Check repository' }).click();
   await page.getByRole('heading', { name: 'Custom changes need review' }).waitFor();
@@ -285,6 +251,7 @@ try {
   await page.getByRole('button', { name: 'Review installation' }).click();
   await page.getByRole('button', { name: 'Create local installation' }).click();
   await page.getByText('Calendar callbacks', { exact: true }).waitFor();
+  await exerciseGoogleCalendar(page, calls, accessibility);
   await page.getByLabel('Visibility for the new repository').selectOption('public');
   await page.getByRole('button', { name: 'Publish public repository' }).click();
   await page.getByText('Published public repository.').waitFor();
@@ -388,6 +355,7 @@ try {
   const supplied = calls.find((item) => item.data.action === 'workflow-access').data;
   assert.equal(supplied.workflowToken, 'dedicated-fixture-cf');
   assert.equal(supplied.cloudflareToken, undefined);
+  await exerciseStripe(page, calls, accessibility);
   await accessibility('commerce handoff at phone width');
 
   await page.reload();
@@ -402,7 +370,7 @@ try {
     'Passed selection, keyboard help, plan error retry, save, explicit publish, domain verification, drift, update PR, phone widths, resume, reload.',
   );
   checks.push(
-    'Provider contract checks covered GitHub manifest, Pages DNS, Resend OAuth, DNS review, Turnstile, isolated deployment token.',
+    'Provider checks covered GitHub, Pages DNS, Google Calendar setup, Resend sender verification and test delivery status, Stripe sandbox keys and endpoint status, Turnstile and deployment credentials.',
   );
   console.log(checks.join('\n'));
   if (output) await writeFile(join(output, 'checks.txt'), checks.join('\n') + '\n');

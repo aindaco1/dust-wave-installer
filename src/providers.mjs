@@ -1,8 +1,12 @@
 import { createHash } from 'node:crypto';
 import { installationId, hostingSettings } from './catalog.mjs';
 import { api } from './transport.mjs';
+import { checkStripeSandbox, setupStripeEndpoint, stripeEndpointKey } from './stripe-setup.mjs';
 import { githubOwners, githubRepoCheck, localTools } from './github-setup.mjs';
 import { cloudflareDomains, checkHosting } from './cloudflare-hosting.mjs';
+import { emailDomain, resendDomains, applyEmailDns, checkTestEmail } from './resend-setup.mjs';
+import { googleCalendar } from './google-calendar.mjs';
+export { emailDomain };
 import { configureGithubPages } from './github-pages.mjs';
 import {
   run,
@@ -12,12 +16,12 @@ import {
   directory,
   ghSecret,
 } from './runtime.mjs';
-import { localProject, ghApi, checkPublishedRepository } from './projects.mjs';
+import { localProject, ownerSettingsFile, ghApi, checkPublishedRepository } from './projects.mjs';
 import { join } from 'node:path';
 
 const cf = 'https://api.cloudflare.com/client/v4';
-const resend = 'https://api.resend.com';
-const stripe = 'https://api.stripe.com/v1';
+
+
 function credential(v, label) {
   if (typeof v !== 'string' || !v.trim() || v.length > 16384)
     throw new Error('Enter ' + label + '.');
@@ -31,15 +35,6 @@ export function cfConnection(input) {
     key: credential(input.cloudflareToken, 'your Cloudflare setup token'),
   };
 }
-function domainName(v) {
-  const name = String(v || '').toLowerCase();
-  if (
-    name.length > 253 ||
-    !/^(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z]{2,63}$/.test(name)
-  )
-    throw new Error('Enter the sending domain, such as mail.example.com.');
-  return name;
-}
 export async function installState(s) {
   const file = join(
     await directory(join(home, '.state')),
@@ -49,120 +44,6 @@ export async function installState(s) {
     data: await jsonFile(file, {}),
     save: (data) => saveJson(file, data),
   };
-}
-export async function emailDomain(input, { key, action = input.action } = {}) {
-  key = credential(key || input.resendKey, 'the Resend setup credential');
-  const name = domainName(input.domain);
-  let match, after;
-  do {
-    const page = await api(
-      resend +
-        '/domains?limit=100' +
-        (after ? '&after=' + encodeURIComponent(after) : ''),
-      { key },
-    );
-    match = page.data.find((row) => row.name === name);
-    const next = page.has_more && page.data.at(-1)?.id;
-    if (next && next === after)
-      throw new Error('Resend did not advance its domain list.');
-    after = next;
-  } while (!match && after);
-  if (!match && action !== 'email-domain')
-    throw new Error('Add the sending domain first.');
-  if (!match)
-    match = await api(resend + '/domains', {
-      method: 'POST',
-      key,
-      json: { name },
-      headers: { 'Idempotency-Key': 'domain-' + name },
-    });
-  const url = resend + '/domains/' + encodeURIComponent(match.id);
-  if (action === 'email-verify' && match.status !== 'verified')
-    await api(url + '/verify', { method: 'POST', key });
-  const row = await api(url, { key });
-  return {
-    id: row.id,
-    status: row.status,
-    message: 'Sending domain ' + name + ' is ' + row.status + '.',
-    records: (row.records || []).map((r) => ({
-      type: r.type,
-      name: r.name,
-      value: r.value,
-      priority: r.priority,
-      status: r.status,
-    })),
-    links: [
-      {
-        label: 'Open domain in Resend',
-        url: 'https://resend.com/domains/' + encodeURIComponent(row.id),
-      },
-    ],
-  };
-}
-async function dns(input, s, oauthKey) {
-  const { key } = cfConnection(input);
-  const domain = domainName(input.domain);
-  const info = await emailDomain(input, {
-    key: oauthKey || input.resendKey,
-    action: 'lookup',
-  });
-  const parts = domain.split('.');
-  let zone;
-  while (parts.length >= 2) {
-    const page = await api(
-      cf + '/zones?name=' + parts.join('.') + '&account.id=' + input.accountId,
-      { key },
-    );
-    if (page.result.length) {
-      zone = page.result[0];
-      break;
-    }
-    parts.shift();
-  }
-  if (!zone)
-    throw new Error(
-      'This sending domain is hosted elsewhere. Copy the records into its DNS settings.',
-    );
-  // Resend record labels may be relative to the sending domain.
-  for (const r of info.records) {
-    if (!['TXT', 'MX', 'CNAME'].includes(r.type))
-      throw new Error('Review this record type in your DNS dashboard.');
-    const raw = r.name.toLowerCase().replace(/\.$/, '');
-    const name =
-      raw === '@'
-        ? domain
-        : raw === domain || raw.endsWith('.' + domain)
-          ? raw
-          : raw + '.' + domain;
-    const url = cf + '/zones/' + encodeURIComponent(zone.id) + '/dns_records';
-    const page = await api(url + '?name=' + encodeURIComponent(name), { key });
-    const matches = page.result.filter((row) => row.type === r.type);
-    if (
-      matches.some(
-        (row) =>
-          row.content.replace(/^"|"$/g, '') === r.value.replace(/^"|"$/g, '') &&
-          (r.type !== 'MX' || row.priority === r.priority),
-      )
-    )
-      continue;
-    if (matches.length || page.result.some((row) => row.type === 'CNAME'))
-      throw new Error('An existing DNS record needs review at ' + name + '.');
-    await api(url, {
-      method: 'POST',
-      key,
-      json: {
-        name,
-        type: r.type,
-        content: r.value,
-        ttl: 1,
-        ...(r.type === 'MX' ? { priority: r.priority } : {}),
-      },
-    });
-  }
-  return emailDomain(input, {
-    key: oauthKey || input.resendKey,
-    action: 'email-verify',
-  });
 }
 export async function workerSettings(s, c) {
   const row = await api(
@@ -252,110 +133,21 @@ async function turnstile(input, s) {
   };
 }
 async function webhook(input, s) {
-  if (!['pool', 'store'].includes(s.product))
-    throw new Error('Choose a commerce application.');
-  const key = credential(input.stripeKey, 'a Stripe sandbox key');
-  if (!/^(rk|sk)_test_/.test(key))
-    throw new Error('Use a Stripe sandbox credential for this installation.');
-  const c = cfConnection(input),
-    state = await installState(s);
-  if (
-    state.data.worker !== s.workerName ||
-    state.data.account !== input.accountId
-  )
+  const key = stripeEndpointKey(input, s);
+  const c = cfConnection(input), state = await installState(s);
+  if (state.data.worker !== s.workerName || state.data.account !== input.accountId)
     throw new Error('Deploy and verify this installation’s Worker first.');
-  if (
-    !ownsWorker(s, await workerSettings(s, c)) ||
-    !state.data.deployed ||
-    state.data.deployed !== (await deployedRevision(c, s.workerName))
-  )
-    throw new Error(
-      'The Worker changed since setup. Review its deployment and signing secret in Cloudflare before configuring this endpoint.',
-    );
-  const configUrl = s.workerUrl + '/webhooks/stripe';
-  const events =
-    s.product === 'pool'
-      ? ['checkout.session.completed', 'payment_intent.payment_failed']
-      : [
-          'payment_intent.succeeded',
-          'payment_intent.payment_failed',
-          'payment_intent.canceled',
-        ];
-  const id = state.data.stripeEndpoint;
-  const idempotency =
-    'dust-wave-' +
-    createHash('sha256')
-      .update(s.owner + '/' + s.repo + '/' + configUrl)
-      .digest('hex');
-  const form = new URLSearchParams({
-    url: configUrl,
-    'metadata[installer]': idempotency,
-  });
-  for (const event of events) form.append('enabled_events[]', event);
-  let ep;
-  if (id)
-    ep = await api(stripe + '/webhook_endpoints/' + encodeURIComponent(id), {
-      key,
-    });
-  else {
-    let after;
-    do {
-      const page = await api(
-        stripe +
-          '/webhook_endpoints?limit=100' +
-          (after ? '&starting_after=' + encodeURIComponent(after) : ''),
-        { key },
-      );
-      ep = page.data.find((row) => row.url === configUrl);
-      after = page.has_more && page.data.at(-1)?.id;
-    } while (!ep && after);
-    if (!ep)
-      ep = await api(stripe + '/webhook_endpoints', {
-        method: 'POST',
-        key,
-        form,
-        headers: { 'Idempotency-Key': idempotency },
-      });
-  }
-  if (
-    ep.livemode !== false ||
-    ep.url !== configUrl ||
-    ep.metadata?.installer !== idempotency ||
-    !events.every((event) => ep.enabled_events?.includes(event))
-  )
-    throw new Error('An existing Stripe endpoint needs review in the sandbox.');
-  state.data.stripeEndpoint = ep.id;
-  await state.save(state.data);
-  if (state.data.stripeSaved === ep.id && !input.webhookSecret)
-    return {
-      message:
-        'Sandbox endpoint already configured. Verify a signed test delivery in Stripe.',
-      links: [
-        {
-          label: 'Open Stripe sandbox webhooks',
-          url: 'https://dashboard.stripe.com/test/webhooks',
-        },
-      ],
-    };
-  const secret = ep.secret || input.webhookSecret;
-  if (!secret?.startsWith('whsec_'))
-    throw new Error(
-      'The sandbox endpoint exists. Copy its signing secret from Stripe to finish.',
-    );
-  await putWorkerSecret(c, s.workerName, 'STRIPE_WEBHOOK_SECRET_TEST', secret);
-  state.data.stripeSaved = ep.id;
-  state.data.deployed = await deployedRevision(c, s.workerName);
-  await state.save(state.data);
-  return {
-    message:
-      'Sandbox endpoint registered and signing secret installed. Check a signed test delivery in Stripe.',
-    links: [
-      {
-        label: 'Open Stripe sandbox webhooks',
-        url: 'https://dashboard.stripe.com/test/webhooks',
-      },
-    ],
-  };
+  const settings = await workerSettings(s, c);
+  if (!ownsWorker(s, settings) || !settings.bindings.some(b => b.name === 'APP_MODE' && b.text === 'test'))
+    throw new Error('The Worker changed since setup. Verify its owner and test mode before connecting Stripe.');
+  return setupStripeEndpoint(input, s, state, {
+    bindings: settings.bindings,
+    revision: await deployedRevision(c, s.workerName),
+    saveSecret: async (name, value) => {
+      await putWorkerSecret(c, s.workerName, name, value);
+      return deployedRevision(c, s.workerName);
+    },
+  }, key);
 }
 export async function provider(
   input,
@@ -399,6 +191,8 @@ export async function provider(
       : checkHosting(hostingSettings(input), c, workerSettings);
   }
   const { s, dir } = await localProject(input);
+  if (['google-projects', 'google-calendar-status', 'google-calendar-enable'].includes(action))
+    return googleCalendar(input, s);
   if (action === 'github-repo-settings') return checkPublishedRepository(s);
   if (action === 'cloudflare-connect') return connectCloudflare(s);
   if (!input.cloudflareToken)
@@ -474,10 +268,26 @@ export async function provider(
     };
   }
   if (action === 'turnstile') return turnstile(input, s);
-  if (action === 'stripe-webhook') return webhook(input, s);
-  if (action === 'email-domain' || action === 'email-verify')
-    return emailDomain(input, { key: input.resendKey || resendKey?.(s) });
-  if (action === 'email-dns') return dns(input, s, resendKey?.(s));
+  if (action === 'stripe-sandbox') return checkStripeSandbox(input, s, await installState(s));
+  if (action === 'stripe-webhook' || action === 'stripe-status') return webhook(input, s);
+  if (typeof action === 'string' && action.startsWith('email-')) {
+    const key = credential(input.resendSetupKey || input.resendKey || resendKey?.(s), 'a Resend setup key or connect Resend above');
+    if (action === 'email-domains') return resendDomains(key);
+    if (['email-domain', 'email-verify', 'email-status'].includes(action))
+      return emailDomain(input, { key });
+    const state = await installState(s);
+    if (action === 'email-dns') {
+      if (state.data.account && state.data.account !== input.accountId)
+        throw new Error('Select the Cloudflare account used for this installation.');
+      return applyEmailDns(input, key, cfConnection(input));
+    }
+    if (['email-test', 'email-test-status'].includes(action)) {
+      const owner = await jsonFile(ownerSettingsFile(s), {});
+      if (!owner.adminEmail || owner.adminEmail !== s.adminEmail)
+        throw new Error('Reopen this installation to use its saved owner email address.');
+      return checkTestEmail(s, input, key, state);
+    }
+  }
   if (action === 'deploy') return deploy(input, s, dir);
   throw new Error('Unknown provider action.');
 }

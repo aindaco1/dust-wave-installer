@@ -1,4 +1,6 @@
 import { api, button, el, field, links, readForm, task } from './ui.js';
+import { emailSetup } from './email-setup.js';
+import { googleCalendarPanel } from './google-calendar.js';
 
 const cfAccount = {
   name: 'accountId',
@@ -14,44 +16,13 @@ const cfToken = {
   optional: true,
   hint: 'Leave blank to use your linked Cloudflare account, or enter a scoped setup token.',
 };
-const resendSetup = {
-  name: 'resendKey',
-  label: 'Resend setup key (if using a key)',
-  type: 'password',
-  secret: true,
-  optional: true,
-  hint: 'Leave blank if you connected Resend. A setup key needs permission to manage domains.',
-};
-const senderKey = {
-  name: 'resendKey',
-  label: 'Resend sending key (if using a key)',
-  type: 'password',
-  secret: true,
-  optional: true,
-  hint: 'Use a sending-only key for your verified domain, or connect Resend to create one during deployment.',
-};
-const emailFrom = {
-  name: 'emailFrom',
-  label: 'Sender email address',
-  type: 'email',
-  placeholder: 'hello@your-domain.com',
-};
-const domainField = {
-  name: 'domain',
-  label: 'Sending domain',
-  placeholder: 'mail.your-domain.com',
-  more: 'This is the domain after @ in the address the app sends email from. You must control its DNS records.',
-};
 const providerUrls = {
   github: 'https://cli.github.com/manual/gh_auth_login',
   cloudflare: 'https://dash.cloudflare.com/',
   tokens: 'https://dash.cloudflare.com/profile/api-tokens',
   turnstile: 'https://dash.cloudflare.com/?to=/:account/turnstile',
-  domains: 'https://resend.com/domains',
-  keys: 'https://resend.com/api-keys',
-  stripe: 'https://dashboard.stripe.com/test/apikeys',
+  stripe: 'https://dashboard.stripe.com/apikeys',
   stripeEndpoints: 'https://dashboard.stripe.com/test/webhooks',
-  google: 'https://console.cloud.google.com/auth/clients',
   zoom: 'https://marketplace.zoom.us/develop/create',
 };
 const link = (label, url) => ({ label, url });
@@ -64,7 +35,14 @@ const stripeKey = {
   label: 'Stripe test secret key',
   type: 'password',
   secret: true,
-  hint: 'Use the sandbox account for this installation.',
+  pattern: '(sk|rk)_test_.+',
+  hint: 'Reveal the secret key beginning with sk_test_ or a restricted key beginning with rk_test_. The Worker uses it to contact Stripe.',
+};
+const publishableKey = {
+  name: 'publishableKey',
+  label: 'Stripe test publishable key',
+  pattern: 'pk_test_[a-zA-Z0-9_]+',
+  hint: 'Copy the key beginning with pk_test_ from the same sandbox. The storefront uses it in the browser.',
 };
 const captcha = [
   { name: 'siteKey', label: 'Turnstile site key' },
@@ -100,7 +78,7 @@ function copyValue(label, value) {
   return row;
 }
 
-function panel(settings, definition, onResult) {
+function panel(settings, definition, { onResult, onStart, panels }) {
   const lastAction = el('span', { class: 'last-action' });
   const result = el('div', {
     class: 'result',
@@ -114,10 +92,44 @@ function panel(settings, definition, onResult) {
     (definition.fields || []).map((config) => field(config)),
   );
   const actionRow = el('div', { class: 'stack' });
-  const form = el('form', { autocomplete: 'off' }, controls, actionRow, result);
+  const advanced =
+    definition.advanced &&
+    el(
+      'details',
+      { class: 'help' },
+      el('summary', {}, definition.advanced.label),
+      el(
+        'div',
+        { class: 'form-grid' },
+        definition.advanced.fields.map((config) => field(config)),
+      ),
+    );
+  const form = el(
+    'form',
+    { autocomplete: 'off', novalidate: true },
+    controls,
+    advanced,
+    actionRow,
+    result,
+  );
   async function submit(action) {
-    if (action !== definition.connect && !form.reportValidity()) return;
-    const values = action === definition.connect ? {} : readForm(form);
+    let values = {};
+    if (action !== definition.connect) {
+      const names = action.inputs;
+      const invalid = [...form.elements].find(
+        (input) => input.name && (!names || names.includes(input.name)) && !input.checkValidity(),
+      );
+      if (invalid) {
+        const details = invalid.closest('details.help');
+        if (details) details.open = true;
+        invalid.reportValidity();
+        return;
+      }
+      const all = readForm(form);
+      values = names ? Object.fromEntries(names.map((name) => [name, all[name]])) : all;
+    }
+    lastAction.replaceChildren();
+    onStart?.(action.id);
     await task({
       target: result,
       progress: action.progress,
@@ -125,8 +137,13 @@ function panel(settings, definition, onResult) {
         definition.check?.(values);
         const data = await api('POST', 'provider', { ...settings, ...values, action: action.id });
         if (data.url) lastAction.textContent = 'Continue approval';
-        else if (data.status) lastAction.textContent = String(data.status);
-        else {
+        else if (data.status) {
+          lastAction.textContent = String(data.status).replace(/[-_]/g, ' ');
+          lastAction.classList.toggle(
+            'follow-up',
+            !['active', 'verified', 'delivered', 'connected'].includes(data.status),
+          );
+        } else {
           const states = {
             'cf-check': 'Account checked',
             'cloudflare-connect': 'Account access checked',
@@ -135,7 +152,6 @@ function panel(settings, definition, onResult) {
             'github-login': 'Check sign-in',
             pages: 'Build requested',
             'pages-dns': 'DNS configured',
-            'stripe-webhook': 'Endpoint configured',
             turnstile: 'Widget configured',
             'workflow-access': 'Access saved',
           };
@@ -184,9 +200,19 @@ function panel(settings, definition, onResult) {
     actionRow.append(button(action.label, () => submit(action), true));
   return el(
     'details',
-    { class: 'provider' },
+    { class: 'provider', 'data-provider': primary.id },
     el('summary', {}, el('span', {}, definition.title), ' ', lastAction),
     el('p', {}, definition.text),
+    definition.steps
+      ? el(
+          'ol',
+          { class: 'steps spaced' },
+          definition.steps.map((text) => el('li', {}, text)),
+        )
+      : null,
+    definition.suggestion
+      ? button(definition.suggestion.label, () => definition.suggestion.apply(panels), true)
+      : null,
     definition.preview ? definition.preview.map(([label, value]) => copyValue(label, value)) : null,
     links(definition.links),
     form,
@@ -202,7 +228,7 @@ export function providerSetup(settings, onboardingAccountId = '') {
   const isScheduler = settings.product === 'scheduler';
   const commerce = ['store', 'pool'].includes(settings.product);
   const usesPages = !isScheduler;
-  let reviewedDomain = '';
+  const email = emailSetup(settings, { cfAccount, cfToken });
   const definitions = [
     {
       title: 'GitHub connection',
@@ -301,63 +327,32 @@ export function providerSetup(settings, onboardingAccountId = '') {
         },
       ],
     });
-  definitions.push(
-    {
-      title: 'Connect Resend',
-      text: 'Authorize temporary full-access setup to configure a sending domain and create a sending-only key for the app. You can also enter your own keys in the steps below.',
+  definitions.push(...email.definitions);
+  if (commerce)
+    definitions.push({
+      title: 'Stripe sandbox',
+      text:
+        'Use a Stripe sandbox to set up checkout for this ' +
+        (settings.product === 'pool' ? 'campaign site.' : 'storefront.'),
+      steps: [
+        'Create a Stripe account or sign in. In the account picker, choose Switch to sandbox and select or create the sandbox for this app.',
+        'Open API keys for that sandbox. Copy its secret and publishable keys into the fields below.',
+        'Choose Check Stripe sandbox to read the account and its card-payment status. Your keys carry over to the deployment form in this tab.',
+      ],
       links: [
-        link('Create a Resend account', 'https://resend.com/signup'),
-        link('Manage domains in Resend', providerUrls.domains),
+        link('Create a Stripe account', 'https://dashboard.stripe.com/register'),
+        link('Set up a Stripe sandbox', 'https://docs.stripe.com/sandboxes/dashboard/manage'),
+        link('Open API keys in Stripe', providerUrls.stripe),
       ],
+      fields: [stripeKey, { ...publishableKey, optional: true }],
       actions: [
         {
-          id: 'resend-connect',
-          label: 'Connect Resend',
-          progress: 'Preparing Resend authorization…',
+          id: 'stripe-sandbox',
+          label: 'Check Stripe sandbox',
+          progress: 'Reading the sandbox account and payment capabilities…',
         },
       ],
-    },
-    {
-      title: 'Email sending domain',
-      text: 'Add or find your Resend domain, then verify it after applying the DNS records. A pending record may take time to propagate.',
-      fields: [domainField, resendSetup],
-      links: [
-        link('Open Resend domains', providerUrls.domains),
-        link('Open Resend API keys', providerUrls.keys),
-      ],
-      actions: [
-        {
-          id: 'email-domain',
-          label: 'Find or add domain',
-          progress: 'Looking up the sending domain…',
-        },
-        {
-          id: 'email-verify',
-          label: 'Check domain verification',
-          progress: 'Checking DNS verification with Resend…',
-        },
-      ],
-    },
-    {
-      title: 'Apply email DNS records',
-      text: 'First review the records under Email sending domain. Use this step to add them to a Cloudflare-managed zone and recheck verification.',
-      check: (values) => {
-        if (!reviewedDomain || reviewedDomain !== values.domain.toLowerCase())
-          throw new Error(
-            'Find your sending domain and review its records above before applying DNS changes.',
-          );
-      },
-      fields: [domainField, resendSetup, cfAccount, cfToken],
-      links: [link('Open DNS settings in Cloudflare', providerUrls.cloudflare)],
-      actions: [
-        {
-          id: 'email-dns',
-          label: 'Add reviewed records',
-          progress: 'Comparing the DNS records and applying missing entries…',
-        },
-      ],
-    },
-  );
+    });
   if (isScheduler || commerce)
     definitions.push({
       title: 'Turnstile widget',
@@ -372,7 +367,7 @@ export function providerSetup(settings, onboardingAccountId = '') {
     const extra = commerce
       ? [
           stripeKey,
-          { name: 'publishableKey', label: 'Stripe test publishable key' },
+          publishableKey,
           {
             name: 'publishingToken',
             label: 'GitHub publishing token',
@@ -419,16 +414,19 @@ export function providerSetup(settings, onboardingAccountId = '') {
         '. Review resource usage and billing in Cloudflare.',
       links: [
         ...cfLinks,
-        isScheduler
-          ? link('Open Google OAuth clients', providerUrls.google)
-          : commerce
-            ? link(
-                'Open GitHub token settings',
-                'https://github.com/settings/personal-access-tokens',
-              )
-            : link('Open installed GitHub Apps', repoUrl + '/settings/installations'),
+        ...(isScheduler
+          ? []
+          : [
+              commerce
+                ? link(
+                    'Open GitHub token settings',
+                    'https://github.com/settings/personal-access-tokens',
+                  )
+                : link('Open installed GitHub Apps', repoUrl + '/settings/installations'),
+            ]),
       ],
-      fields: [cfAccount, cfToken, emailFrom, senderKey, ...extra],
+      fields: [cfAccount, cfToken, email.from, ...extra],
+      advanced: { label: 'Resend keys for deployment', fields: [email.setupKey, email.sendingKey] },
       actions: [
         {
           id: 'deploy',
@@ -467,31 +465,51 @@ export function providerSetup(settings, onboardingAccountId = '') {
   if (commerce)
     definitions.push({
       title: 'Stripe test webhook',
-      text: 'Connect this app’s deployed sandbox Worker to Stripe test events. The signing secret is stored in the selected Cloudflare Worker.',
-      fields: [
-        cfAccount,
-        cfToken,
-        stripeKey,
-        {
-          name: 'webhookSecret',
-          label: 'Signing secret for a retry (optional)',
-          type: 'password',
-          secret: true,
-          optional: true,
-          hint: 'Use only when the installer asks for the existing endpoint’s secret.',
-        },
-      ],
-      links: [
-        link('Create a Stripe account', 'https://dashboard.stripe.com/register'),
-        link('Set up a Stripe sandbox', 'https://docs.stripe.com/sandboxes/dashboard/manage'),
-        link('Open Stripe test API keys', providerUrls.stripe),
-        link('Open test webhooks', providerUrls.stripeEndpoints),
-      ],
+      text: 'After deploying the Worker, register its webhook using the key you entered under Stripe sandbox. The installer stores the signing secret in the Worker. Open Event deliveries in Stripe after a test checkout and look for an HTTP 2xx response.',
+      preview: [['Webhook address', new URL('/webhooks/stripe', settings.workerUrl).href]],
+      fields: [cfAccount, cfToken],
+      advanced: {
+        label: 'Webhook credentials and retries',
+        fields: [
+          {
+            ...stripeKey,
+            name: 'stripeSetupKey',
+            label: 'Separate Stripe webhook setup key (optional)',
+            optional: true,
+            hint: 'For a restricted storefront key, use a separate test key from the same sandbox with permission to manage webhook endpoints. This key stays out of the Worker deployment.',
+          },
+          {
+            name: 'webhookSecret',
+            label: 'Signing secret for a retry (optional)',
+            type: 'password',
+            secret: true,
+            optional: true,
+            hint: 'Use when the installer asks for the existing endpoint’s secret. Open the endpoint in Stripe and reveal its signing secret.',
+          },
+        ],
+      },
+      check(values) {
+        if (values.stripeSetupKey) return;
+        values.stripeKey = panels
+          .querySelector('[data-provider="stripe-sandbox"] input[name="stripeKey"]')
+          .value.trim();
+        if (!values.stripeKey)
+          throw new Error(
+            'Enter your test key under Stripe sandbox or add a separate webhook setup key here.',
+          );
+      },
+      links: [link('Open test webhooks', providerUrls.stripeEndpoints)],
       actions: [
         {
           id: 'stripe-webhook',
           label: 'Set up test webhook',
           progress: 'Checking the sandbox endpoint and Worker…',
+        },
+        {
+          id: 'stripe-status',
+          label: 'Check webhook status',
+          progress: 'Reading the registered endpoint and Worker signing-secret status…',
+          inputs: ['accountId', 'cloudflareToken', 'stripeSetupKey'],
         },
       ],
     });
@@ -534,8 +552,10 @@ export function providerSetup(settings, onboardingAccountId = '') {
         selected,
       );
     }
-    if (['email-domain', 'email-verify'].includes(action))
-      reviewedDomain = data.records?.length ? values.domain.toLowerCase() : '';
+    if (action === 'deploy') email.finish(panels);
+    if (action.startsWith('email-')) return email.result(action, data, values, panels);
+    if (action === 'stripe-sandbox' && data.stripeAccountId)
+      return copyValue('Stripe sandbox account', data.stripeAccountId);
     if (action === 'turnstile') {
       for (const key of ['siteKey', 'turnstileSecret']) {
         const input = panels.querySelector('input[name="' + key + '"]');
@@ -543,15 +563,47 @@ export function providerSetup(settings, onboardingAccountId = '') {
       }
     }
   }
-  for (const def of definitions) panels.append(panel(settings, def, onResult));
+  for (const def of definitions) {
+    if (isScheduler && def.actions[0].id === 'deploy') {
+      panels.append(
+        googleCalendarPanel(settings, {
+          copyValue,
+          setCredentials: (credentials) => {
+            for (const key of ['googleClientId', 'googleClientSecret']) {
+              const input = panels.querySelector('input[name="' + key + '"]');
+              if (input) input.value = credentials[key] || '';
+            }
+          },
+        }),
+      );
+    }
+    panels.append(
+      panel(settings, def, { onResult, onStart: (action) => email.start(action, panels), panels }),
+    );
+  }
   if (onboardingAccountId) {
     for (const input of panels.querySelectorAll('input[name="accountId"]'))
       input.value = onboardingAccountId;
   }
-  const reusable = new Set(['accountId', 'cloudflareToken', 'stripeKey', 'domain']);
+  const reusable = new Set([
+    'accountId',
+    'cloudflareToken',
+    'stripeKey',
+    'publishableKey',
+    'domain',
+    'emailFrom',
+    'resendSetupKey',
+  ]);
   panels.addEventListener('input', (event) => {
     const source = event.target;
     if (!reusable.has(source.name)) return;
+    email.changed(source, panels);
+    if (source.name === 'stripeKey' || source.name === 'publishableKey') {
+      for (const status of panels.querySelectorAll(
+        ':is([data-provider="stripe-sandbox"],[data-provider="stripe-webhook"]) :is(.last-action,.result)',
+      ))
+        status.replaceChildren();
+    }
     for (const input of panels.querySelectorAll('input')) {
       if (input !== source && input.name === source.name) input.value = source.value;
     }
@@ -574,24 +626,13 @@ export function providerSetup(settings, onboardingAccountId = '') {
           el(
             'p',
             { class: 'fine' },
-            'Register these addresses with the providers you choose, then connect them in Scheduler.',
-          ),
-          copyValue(
-            'Google redirect URI',
-            new URL('/api/admin/callback/google', settings.siteUrl).href,
+            'To offer Zoom meetings, register this redirect URI in your Zoom app, then connect it in Scheduler.',
           ),
           copyValue(
             'Zoom redirect URI',
             new URL('/api/admin/callback/zoom', settings.siteUrl).href,
           ),
-          links([
-            link(
-              'Enable Google Calendar API',
-              'https://console.cloud.google.com/apis/library/calendar-json.googleapis.com',
-            ),
-            link('Set up a Google web client', providerUrls.google),
-            link('Create a Zoom app (optional)', providerUrls.zoom),
-          ]),
+          links([link('Create a Zoom app (optional)', providerUrls.zoom)]),
         )
       : null,
   );

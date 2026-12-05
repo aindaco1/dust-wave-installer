@@ -56,10 +56,12 @@ try {
   assert.equal(page.status, 200);
   assert.match(await page.text(), /Dust Wave Installer/u);
   const token = new URLSearchParams(url.hash.slice(1)).get('token');
-  const onboarding = await fetch(url.origin + '/onboarding.js');
-  assert.equal(onboarding.status, 200);
-  assert.match(onboarding.headers.get('content-type'), /javascript/);
-  assert.match(await onboarding.text(), /export function timezoneField/);
+  for (const module of ['onboarding.js', 'providers.js', 'email-setup.js', 'google-calendar.js', 'google-calendar-config.js']) {
+    const script = await fetch(url.origin + '/' + module);
+    assert.equal(script.status, 200, module);
+    assert.match(script.headers.get('content-type'), /javascript/, module);
+    assert.ok((await script.text()).length > 0, module);
+  }
   const response = await fetch(url.origin + '/api/catalog', { headers: { Authorization: 'Bearer ' + token } });
   assert.equal(response.status, 200);
   const { products } = await response.json();

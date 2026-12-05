@@ -4,11 +4,16 @@ import { join } from 'node:path';
 import { toolkitNpm as npm, wranglerCli } from './cloudflare-login.mjs';
 import { tmpdir } from 'node:os';
 import { api } from './transport.mjs';
+import {
+  senderAddress,
+  verifiedSendingDomain,
+  createSendingKey,
+} from './resend-setup.mjs';
+import { checkStripeSandbox } from './stripe-setup.mjs';
 import { checkWorkerHostname } from './cloudflare-hosting.mjs';
 import {
   cfConnection,
   installState,
-  emailDomain,
   deployedRevision,
   ownsWorker,
   workerSettings,
@@ -22,11 +27,6 @@ const cleanSecret = (v, name) => {
   if (typeof v !== 'string' || !v.trim() || v.length > 16384)
     throw new Error('Enter ' + name + ' before deployment.');
   return v.trim();
-};
-const sendAddress = (v) => {
-  if (!/^[a-z\d._%+-]+@[a-z\d.-]+\.[a-z]{2,}$/i.test(v || ''))
-    throw new Error('Enter a verified sender email address.');
-  return v;
 };
 const stagedSenders = new Map();
 const nonce = () => randomBytes(32).toString('hex');
@@ -188,7 +188,7 @@ export async function deploy(i, s, dir, conn) {
     throw new Error(
       'Cloudflare reports a later Worker change. Review it before redeployment.',
     );
-  const email = sendAddress(i.emailFrom),
+  const email = senderAddress(i.emailFrom),
     secrets = { EMAIL_FROM: email },
     settings = { ...s };
   const oldSecrets = new Set(
@@ -199,25 +199,38 @@ export async function deploy(i, s, dir, conn) {
   const addRandom = (name) => {
     if (!oldSecrets.has(name)) secrets[name] = nonce();
   };
-  const createSender = !i.resendKey && !oldSecrets.has('RESEND_API_KEY');
+  const domain = email.split('@')[1];
+  const setupKey = i.resendSetupKey || conn.resendKey(s);
+  if (i.resendKey && i.resendKey === setupKey)
+    throw new Error(
+      'Use a sending-only key for the Worker, or leave that field blank to create one.',
+    );
+  const changeSender =
+    state.data.senderDomain && state.data.senderDomain !== domain;
+  const createSender =
+    !i.resendKey && (!oldSecrets.has('RESEND_API_KEY') || changeSender);
   if (i.resendKey)
     secrets.RESEND_API_KEY = cleanSecret(
       i.resendKey,
       'the sending-only Resend key',
     );
-  if (createSender && !conn.resendKey(s))
-    throw new Error(
-      'Connect Resend or provide a sending-only key for this Worker.',
-    );
-  const senderSession = i.accountId + '/' + s.workerName;
-  if (
-    createSender &&
-    state.data.senderKeyId &&
-    !stagedSenders.has(senderSession)
-  )
-    throw new Error(
-      'A sending key was issued during an earlier setup. Supply a sending-only key from Resend to finish this Worker.',
-    );
+  const senderSession = [id, i.accountId, s.workerName, domain].join('/');
+  let domainId;
+  if (createSender) {
+    if (!setupKey)
+      throw new Error(
+        'Connect Resend or provide a sending-only key for this Worker.',
+      );
+    if (
+      state.data.senderKeyId &&
+      !oldSecrets.has('RESEND_API_KEY') &&
+      !stagedSenders.has(senderSession)
+    )
+      throw new Error(
+        'A sending key was issued during an earlier setup. Supply a sending-only key from Resend to finish this Worker.',
+      );
+    domainId = await verifiedSendingDomain(domain, setupKey);
+  }
   const commerce = ['pool', 'store'].includes(s.product);
   if (s.product === 'portfolio') {
     const g = i.githubPrivateKey ? i : await conn.githubKeys(s);
@@ -260,6 +273,7 @@ export async function deploy(i, s, dir, conn) {
         throw new Error(
           'Enter sandbox Stripe keys to set up the test storefront.',
         );
+      await checkStripeSandbox(i, s, state);
       settings.stripePublishableKey = i.publishableKey;
       Object.assign(secrets, {
         STRIPE_SECRET_KEY_TEST: i.stripeKey,
@@ -348,23 +362,7 @@ export async function deploy(i, s, dir, conn) {
     if (createSender && stagedSenders.has(senderSession))
       secrets.RESEND_API_KEY = stagedSenders.get(senderSession);
     else if (createSender) {
-      const setupKey = conn.resendKey(s),
-        domain = email.split('@')[1];
-      const info = await emailDomain(
-        { domain },
-        { key: setupKey, action: 'lookup' },
-      );
-      if (info.status !== 'verified')
-        throw new Error('Verify the Resend sender domain before deploying.');
-      const row = await api('https://api.resend.com/api-keys', {
-        key: setupKey,
-        method: 'POST',
-        json: {
-          name: s.workerName + ' sender',
-          permission: 'sending_access',
-          domain_id: info.id,
-        },
-      });
+      const row = await createSendingKey(s.workerName, domainId, setupKey);
       secrets.RESEND_API_KEY = cleanSecret(
         row.token,
         'the new Resend sending key',
@@ -384,6 +382,7 @@ export async function deploy(i, s, dir, conn) {
       throw new Error(
         'Upload finished, but the Worker ownership check is pending. Check Cloudflare before retrying.',
       );
+    state.data.senderDomain = domain;
     state.data.worker = s.workerName;
     state.data.deployed = await deployedRevision(c, s.workerName);
     await state.save(state.data);

@@ -18,6 +18,9 @@ const assets = new Map([
   ['/onboarding.js', 'onboarding.js'],
   ['/ui.js', 'ui.js'],
   ['/providers.js', 'providers.js'],
+  ['/google-calendar.js', 'google-calendar.js'],
+  ['/google-calendar-config.js', 'google-calendar-config.js'],
+  ['/email-setup.js', 'email-setup.js'],
   ['/style.css', 'style.css'],
 ]);
 const mime = { html: 'text/html', js: 'text/javascript', css: 'text/css' };

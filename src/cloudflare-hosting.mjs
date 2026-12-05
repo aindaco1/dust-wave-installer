@@ -2,13 +2,13 @@ import { api } from './transport.mjs';
 
 const zonesUrl = 'https://api.cloudflare.com/client/v4/zones';
 
-export async function cloudflareList(url, key) {
+export async function cloudflareList(url, key, request = api) {
   const address = new URL(url);
   address.searchParams.set('per_page', '50');
   const rows = [];
   for (let page = 1; ; page++) {
     address.searchParams.set('page', String(page));
-    const data = await api(address.href, { key });
+    const data = await request(address.href, { key });
     rows.push(...data.result);
     if (
       page >= (data.result_info?.total_pages ?? 1) ||
@@ -65,7 +65,7 @@ export async function cloudflareDomains(connection) {
   };
 }
 
-export async function dnsForHostname(host, connection, request = api) {
+export async function activeDnsZone(host, connection, request = api) {
   const account = connection.base.split('/').at(-1);
   let suffix = host;
   while (suffix.includes('.')) {
@@ -79,15 +79,26 @@ export async function dnsForHostname(host, connection, request = api) {
         throw new Error(
           'Activate this DNS zone in Cloudflare before using its addresses.',
         );
-      const url = zonesUrl + '/' + zone.id + '/dns_records';
-      const records = (
-        await request(url + '?name=' + host, { key: connection.key })
-      ).result;
-      return { url, records };
+      return {
+        name: suffix,
+        recordsUrl:
+          zonesUrl + '/' + encodeURIComponent(zone.id) + '/dns_records',
+      };
     }
     suffix = suffix.slice(suffix.indexOf('.') + 1);
   }
   return null;
+}
+
+export async function dnsForHostname(host, connection, request = api) {
+  const zone = await activeDnsZone(host, connection, request);
+  if (!zone) return null;
+  const records = await cloudflareList(
+    zone.recordsUrl + '?name=' + encodeURIComponent(host),
+    connection.key,
+    request,
+  );
+  return { url: zone.recordsUrl, records };
 }
 
 export function addressesInUse(records) {

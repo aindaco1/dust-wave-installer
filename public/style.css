@@ -616,6 +616,19 @@ textarea {
 .provider .form-grid {
   margin: 12px 0;
 }
+.provider .resource,
+.links > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  min-width: 24px;
+  max-width: 100%;
+}
+.provider > a.resource,
+.provider .help > a.resource {
+  display: flex;
+  width: fit-content;
+}
 .links {
   display: flex;
   flex-wrap: wrap;
@@ -892,4 +905,8 @@ code,
   .configure > form {
     grid-area: 1 / 1;
   }
+}
+
+.last-action.follow-up {
+  color: var(--muted);
 }

@@ -27,6 +27,7 @@ export function connections(getOrigin) {
     granted = new Map(),
     publishing = new Map();
   const cloudflare = new Map();
+  const resendAttempts = new Map();
   let githubLogin, setupSession, latestSetupAttempt;
   function remember(value) {
     for (const [k, p] of pending) if (p.until < Date.now()) pending.delete(k);
@@ -43,7 +44,26 @@ export function connections(getOrigin) {
     pending.delete(id);
     return row;
   }
+  async function clearResend(s) {
+    const id = key(s);
+    resendAttempts.delete(id);
+    const value = granted.get(id);
+    granted.delete(id);
+    if (value) await revokeResend(value);
+  }
+  async function revokeResend(value) {
+    await fetch('https://api.resend.com/oauth/revoke', {
+      method: 'POST',
+      body: new URLSearchParams({ token: value.token, client_id: value.client }),
+      redirect: 'error',
+      signal: AbortSignal.timeout(5000),
+    }).catch(() => {});
+  }
   async function connectResend(s) {
+    // A late approval from an earlier account selection must never restore its grant.
+    await clearResend(s);
+    const attempt = rnd();
+    resendAttempts.set(key(s), attempt);
     const redirect = getOrigin() + '/oauth/resend';
     const client = await api('https://api.resend.com/oauth/register', {
       method: 'POST',
@@ -59,6 +79,7 @@ export function connections(getOrigin) {
     const verifier = rnd();
     const state = remember({
       kind: 'resend',
+      attempt,
       s,
       client: client.client_id,
       verifier,
@@ -73,7 +94,7 @@ export function connections(getOrigin) {
       code_challenge: createHash('sha256').update(verifier).digest('base64url'),
     });
     return {
-      url: 'https://resend.com/oauth/authorize?' + params,
+      url: 'https://api.resend.com/oauth/authorize?' + params,
       message: 'Approve one setup session in Resend, then return here.',
     };
   }
@@ -149,6 +170,8 @@ export function connections(getOrigin) {
           '/installations/new">Install publishing app on GitHub</a>',
       };
     }
+    if (resendAttempts.get(key(r.s)) !== r.attempt)
+      throw new Error('A newer Resend connection was started. Return to the installer and use its latest approval link.');
     const token = await api('https://api.resend.com/oauth/token', {
       method: 'POST',
       form: new URLSearchParams({
@@ -161,7 +184,12 @@ export function connections(getOrigin) {
     });
     if (!token.access_token)
       throw new Error('Resend did not return an authorization grant.');
-    granted.set(key(r.s), { token: token.access_token, client: r.client });
+    const grant = { token: token.access_token, client: r.client };
+    if (resendAttempts.get(key(r.s)) !== r.attempt) {
+      await revokeResend(grant);
+      throw new Error('The Resend connection changed. Use the latest approval link.');
+    }
+    granted.set(key(r.s), grant);
     return {
       html: '<h1>Resend connected</h1><p>Return to the installer to choose your sending domain.</p>',
     };
@@ -326,19 +354,8 @@ export function connections(getOrigin) {
     connectGithub,
     resendKey: (s) => granted.get(key(s))?.token,
     forget: async (s) => {
-      const value = granted.get(key(s));
-      granted.delete(key(s));
       publishing.delete(key(s));
-      if (value)
-        await fetch('https://api.resend.com/oauth/revoke', {
-          method: 'POST',
-          body: new URLSearchParams({
-            token: value.token,
-            client_id: value.client,
-          }),
-          redirect: 'error',
-          signal: AbortSignal.timeout(5000),
-        }).catch(() => {});
+      await clearResend(s);
     },
   };
 }
