@@ -53,7 +53,7 @@ For Store and Pool reports, choose a project email address you are comfortable s
 
 The native app keeps private resume settings and resource IDs on your computer. GitHub keeps the generated public repository. The Codespaces workflow keeps its working copy and private resume settings inside your Codespace. Public installation receipts live in each generated repository at `.dust-wave/install.json`. The admin email and provider credentials stay outside that receipt.
 
-Native deployment uses a temporary GitHub Actions environment in your repository for the build credentials. In the Codespaces or source workflow, the start link authorizes the current installer session. Keep it private. GitHub publishing uses an additional device approval, and Worker deployment uses a temporary private file. Enabling the commerce Worker deployment workflow explicitly saves a separate Cloudflare token in the owner’s GitHub Actions secrets.
+Native deployment sends the Cloudflare setup token and Worker settings to an encrypted GitHub Actions environment restricted to one protected setup tag. Keep the installer open through verification. If you close it, reopen the installation to finish removing that environment and its credentials. In the Codespaces or source workflow, the start link authorizes the current installer session. Keep it private. GitHub publishing uses an additional device approval, and Worker deployment uses a temporary private file. Enabling the commerce Worker deployment workflow explicitly saves a separate Cloudflare token in the owner’s GitHub Actions secrets.
 
 ## Update an installation
 
@@ -74,8 +74,8 @@ npm run bundle
 node launcher/check-bundle.mjs
 ```
 
-The browser contract suite uses controlled provider responses. The local installation suite exercises the actual wizard, Git and source recipes in a temporary directory. It downloads pinned source unless `DUST_WAVE_SOURCE_MIRRORS` points at a directory containing the four corresponding Git repositories. The bundle check opens an extracted launcher, reads its catalog and verifies its checksum. Release tags run the desktop archive workflow and prepare a draft release.
+The browser contract suite uses controlled provider responses. The local installation suite exercises the actual wizard, Git and source recipes in a temporary directory. It downloads pinned source unless `DUST_WAVE_SOURCE_MIRRORS` points at a directory containing the four corresponding Git repositories. The bundle check opens an extracted launcher, reads its catalog and verifies its checksum. See the [Tauri packaging instructions](scripts/native/README.md) for native packages. The older source-launcher workflow prepares its archives separately.
 
 Product modules are consumed from immutable Git submodules. The installer uses Dust Wave Platform for bounded request and response reading, subprocess control and server shutdown. The workflow design draws on EveryApp’s guided setup and resource ownership model. Hosting, authentication and publishing belong to each installed product. [Dust Wave Platform](https://github.com/aindaco1/dust-wave-platform) · [EveryApp](https://github.com/every-app/every-app)
 
-The Portfolio recipe uses a curated export of R. Barela’s site code and original fictional starter assets. The source repository has no declared reuse license at its pinned revision. A public distribution should carry the rights holder’s chosen terms. Product and dependency notices stay with their respective owners.
+The Portfolio recipe uses a curated export of R. Barela’s site code and original fictional starter assets. The rights holder approved redistribution of the reviewed code in this starter. The original artist’s writing, artwork and media are excluded. Product and dependency notices stay with their respective owners.
