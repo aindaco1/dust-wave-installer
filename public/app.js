@@ -1138,9 +1138,10 @@ function updates() {
   });
   view.append(
     head(
-      'Check for updates',
+      native ? 'Check for site updates' : 'Check for updates',
       'Check an owner-controlled repository created with Dust Wave Installer. Content and supported settings can stay in place during a guided update.',
     ),
+    ...(native ? [el('p', { class: 'hint' }, 'To update Dust Wave Installer itself, open Help → Check for Installer Updates in the app menu.')] : []),
     el(
       'div',
       { class: 'book' },
@@ -1196,6 +1197,7 @@ try {
 try {
   const catalog = await api('GET', 'catalog');
   native = catalog.native === true;
+  if (native) navUpdate.textContent = 'Check for site updates';
   guided = native || catalog.hosted === true;
   if (guided && !native) githubIdentity();
   products = Array.isArray(catalog.products) ? [...catalog.products] : [];

@@ -1,11 +1,10 @@
-import { destination, recipeFor, settingsFor } from './catalog.mjs';
+import { destination, installerReleaseRepo, recipeFor, settingsFor } from './catalog.mjs';
 import { changedPaths, compareTrees, discoverRelease, receiptPath } from './projects.mjs';
 import { mergeSettings } from './settings-merge.mjs';
 import { nativeStarter, jsonText, blobSha, treeSha } from './native-starter.mjs';
 import { githubClient } from './native-github.mjs';
 import { commitTree, writeTree } from './native-repo.mjs';
 
-const releases = 'aindaco1/dust-wave-installer-releases';
 const review = (message, paths = []) => ({ status: 'review', message, paths });
 const indexed = files => new Map([...files].map(([path, file]) => [path, { mode: file.mode, hash: file.sha }]));
 
@@ -51,7 +50,7 @@ export async function nativeUpdate(input, apply = false, { client, getRelease = 
     } catch { /* Unrecognized YAML remains in the review list. */ }
   }
   if (drift.length) return review('Review your code changes before updating.', drift);
-  if (old === latest) return { version: old.version, ...await discover(latest, releases) };
+  if (old === latest) return { version: old.version, ...await discover(latest, installerReleaseRepo) };
   const next = (await build(settings, { recipe: latest, legacy: !receipt.native })).files;
   const changes = changedPaths(expected, indexed(next));
   const moving = changes.filter(p => old.content(p) !== latest.content(p) && live.has(p));

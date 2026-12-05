@@ -831,8 +831,9 @@ export async function discoverRelease(recipe, installerRepo = 'aindaco1/dust-wav
   if (launcher && newer(launcher.tag_name, packageJson.version))
     return {
       status: 'unavailable',
-      message:
-        'A newer Dust Wave Installer is available. Download it and run this check again.',
+      message: process.env.DUST_WAVE_NATIVE === '1'
+        ? 'A newer Dust Wave Installer is available. Choose Help → Check for Installer Updates, then check your site again.'
+        : 'A newer Dust Wave Installer is available. Download it and run this check again.',
       url: launcher.html_url,
     };
   if (product && newer(product.tag_name, recipe.version))

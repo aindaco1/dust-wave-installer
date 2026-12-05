@@ -1,8 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod updates;
+
 use std::{
     env, fs,
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, BufReader, Read, Write},
     process::{Child, Command, Stdio},
     sync::{mpsc, Mutex},
     thread,
@@ -10,7 +12,46 @@ use std::{
 };
 use tauri::{webview::NewWindowResponse, Manager, Url, WebviewUrl, WebviewWindowBuilder};
 
-struct Service(Mutex<Option<Child>>);
+struct Service(Mutex<Option<Sidecar>>);
+
+struct Sidecar {
+    child: Child,
+    replies: mpsc::Receiver<String>,
+    request_id: u64,
+}
+
+impl Sidecar {
+    fn reserve_update(&mut self) -> bool {
+        self.request_id += 1;
+        let id = self.request_id;
+        let Some(input) = self.child.stdin.as_mut() else {
+            return false;
+        };
+        if writeln!(input, "prepare-update {id}").is_err() {
+            return false;
+        }
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while let Ok(reply) = self
+            .replies
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
+            if reply == format!("update-ready {id}") {
+                return true;
+            }
+            if reply == format!("update-busy {id}") {
+                return false;
+            }
+        }
+        self.resume();
+        false
+    }
+
+    fn resume(&mut self) {
+        if let Some(input) = self.child.stdin.as_mut() {
+            let _ = writeln!(input, "resume");
+        }
+    }
+}
 
 fn stop(mut child: Child) {
     drop(child.stdin.take());
@@ -42,7 +83,7 @@ fn launch_url(line: &str) -> Option<Url> {
     .then_some(url)
 }
 
-fn start(app: &tauri::App) -> Result<(Child, Url), Box<dyn std::error::Error>> {
+fn start(app: &tauri::App) -> Result<(Sidecar, Url), Box<dyn std::error::Error>> {
     let runtime = app.path().resource_dir()?.join("runtime");
     let bin = if cfg!(target_os = "linux") {
         runtime.join("bin")
@@ -100,12 +141,31 @@ fn start(app: &tauri::App) -> Result<(Child, Url), Box<dyn std::error::Error>> {
     let stdout = child.stdout.take().ok_or("No server output")?;
     let (send, receive) = mpsc::channel();
     thread::spawn(move || {
-        let mut line = String::new();
-        let read = BufReader::new(stdout).take(512).read_line(&mut line);
-        let _ = send.send(read.ok().and_then(|_| launch_url(&line)));
+        let mut reader = BufReader::new(stdout);
+        loop {
+            let mut line = String::new();
+            if !matches!((&mut reader).take(512).read_line(&mut line), Ok(n) if n > 0 && line.ends_with('\n'))
+            {
+                break;
+            }
+            if send.send(line.trim_end().to_owned()).is_err() {
+                break;
+            }
+        }
     });
-    if let Ok(Some(url)) = receive.recv_timeout(Duration::from_secs(15)) {
-        return Ok((child, url));
+    if let Some(url) = receive
+        .recv_timeout(Duration::from_secs(15))
+        .ok()
+        .and_then(|line| launch_url(&line))
+    {
+        return Ok((
+            Sidecar {
+                child,
+                replies: receive,
+                request_id: 0,
+            },
+            url,
+        ));
     }
     stop(child);
     Err("Could not start the installer service".into())
@@ -179,15 +239,34 @@ fn launch_window(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>>
             NewWindowResponse::Deny
         })
         .build()?;
+    updates::setup(app)?;
     Ok(())
 }
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(launch_window)
         .build(tauri::generate_context!())
         .expect("Unable to open Dust Wave Installer")
         .run(|app, event| {
+            if updates::is_installing(app) {
+                match &event {
+                    tauri::RunEvent::WindowEvent {
+                        event: tauri::WindowEvent::CloseRequested { api, .. },
+                        ..
+                    } => {
+                        api.prevent_close();
+                        return;
+                    }
+                    tauri::RunEvent::ExitRequested { api, .. } => {
+                        api.prevent_exit();
+                        return;
+                    }
+                    _ => (),
+                }
+            }
             if let tauri::RunEvent::WindowEvent {
                 event: tauri::WindowEvent::Destroyed,
                 ..
@@ -198,7 +277,7 @@ fn main() {
             if let tauri::RunEvent::Exit = event {
                 if let Some(state) = app.try_state::<Service>() {
                     if let Some(child) = state.0.lock().unwrap().take() {
-                        stop(child);
+                        stop(child.child);
                     }
                 }
             }

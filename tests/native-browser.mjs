@@ -310,7 +310,8 @@ export async function exerciseNative({ browser, origin, token, accessibility, ch
     await btn('Check deployment status').click();
     await link('Open Scheduler admin').waitFor();
     signedIn = false;
-    await btn('Check for updates').click();
+    await btn('Check for site updates').click();
+    assert.match(await page.locator('main').innerText(), /Help → Check for Installer Updates/);
     await btn('Sign in with GitHub').waitFor();
     assert.equal(await page.getByLabel('GitHub setup token').isVisible(), false);
     await page.getByText('Use a personal access token', { exact: true }).click();

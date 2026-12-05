@@ -55,7 +55,13 @@ The native app keeps private resume settings and resource IDs on your computer. 
 
 Native deployment sends the Cloudflare setup token and Worker settings to an encrypted GitHub Actions environment restricted to one protected setup tag. Keep the installer open through verification. If you close it, reopen the installation to finish removing that environment and its credentials. In the Codespaces or source workflow, the start link authorizes the current installer session. Keep it private. GitHub publishing uses an additional device approval, and Worker deployment uses a temporary private file. Enabling the commerce Worker deployment workflow explicitly saves a separate Cloudflare token in the owner’s GitHub Actions secrets.
 
-## Update an installation
+## Update Dust Wave Installer
+
+Version 0.5.0 adds signed updates from the public GitHub releases. If you have version 0.4.0 or earlier, download and install the newer desktop app once. Your installation records are kept in the app’s data directory. [Download Dust Wave Installer](https://github.com/aindaco1/dust-wave-installer-releases/releases/latest)
+
+The installer checks for new versions at startup, at most once every 24 hours. You can check at any time from **Help → Check for Installer Updates**. Review the available version and finish any active site setup before choosing to install and restart. The installer verifies the update signature before installing it. On Debian or Ubuntu, the system may ask for your administrator password.
+
+## Update an installed site
 
 Open **Check for updates** and choose the owner and repository. Use GitHub sign-in for a private repository. The check reconstructs the installed baseline from the reviewed product export and looks for code changes. Owner content, deleted samples and supported commerce settings survive eligible updates. Custom code, dependencies, unknown files, and conflicting settings are listed for review. An eligible update creates a branch and pull request. The owner reviews the checks and controls the merge and deployment.
 

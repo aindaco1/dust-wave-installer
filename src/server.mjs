@@ -45,6 +45,8 @@ export async function launch({
 } = {}) {
   const token = randomBytes(32).toString('base64url'),
     busy = new Set();
+  const deploying = new Set();
+  let updating = false, callbacks = 0;
   const hosted = Boolean(codespaces);
   let origin = hosted ? codespaceOrigin(codespaces) : undefined;
   const hosts = new Set();
@@ -80,6 +82,8 @@ export async function launch({
         (url.pathname.startsWith('/connect/github/') ||
           ['/oauth/github', '/oauth/resend'].includes(url.pathname))
       ) {
+        if (updating) return send(503, 'text/plain', 'Dust Wave Installer is restarting for an update.');
+        callbacks++;
         let html, status = 200;
         try {
           ({ html } = await conn.callback(url));
@@ -88,6 +92,7 @@ export async function launch({
           status = 400;
           html = '<h1>Resend approval could not finish</h1><p>Return to Dust Wave Installer and choose Connect Resend to start a new approval.</p>';
         }
+        finally { callbacks--; }
         return send(
           status,
           'text/html',
@@ -146,6 +151,7 @@ export async function launch({
           duplex: 'half',
         });
         const input = await readJsonObject(webRequest, 32768);
+        if (updating) throw Error('Dust Wave Installer is restarting for an update.');
         const key = creating ? hostedLock : (input.owner + '/' + input.repo).toLowerCase();
         if (busy.has(key) || busy.has(hostedLock) || (creating && busy.size))
           throw new Error('Another step for this installation is running.');
@@ -197,6 +203,10 @@ export async function launch({
                   deploy: native ? async (i, s) => (await import('./native-deploy.mjs')).nativeDeploy(i, s, conn) : async (i, s, dir) =>
                     (await import('./deployment.mjs')).deploy(i, s, dir, conn),
                 });
+                if (native && ['deploy','deploy-status'].includes(input.action)) {
+                  if (['building','pages-pending'].includes(result.status)) deploying.add(key);
+                  else if (['ready','failed','not-started'].includes(result.status)) deploying.delete(key);
+                }
                 break;
               default:
                 throw Object.assign(new Error('Unknown installer action.'), { status: 404 });
@@ -238,7 +248,14 @@ export async function launch({
   }
   const url = origin + '/#token=' + token;
   if (open && !hosted) openBrowser(url);
-  return { server, url, origin, token, drain: installServerDrain({ server }) };
+  return { server, url, origin, token, drain: installServerDrain({ server }),
+    reserveUpdate() {
+      if (!native || busy.size || callbacks || deploying.size || conn.hasPendingApproval() || conn.githubApprovalPending?.()) return false;
+      updating = true;
+      return true;
+    },
+    cancelUpdate() { updating = false; },
+  };
 }
 if (
   process.argv[1] &&

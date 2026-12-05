@@ -68,6 +68,7 @@ test('browser approval is the default, waits for GitHub and returns only the ver
   assert.equal((await auth.githubStatus()).status,'signed-out');
   const [prompt, same] = await Promise.all([auth.connectGithub(), auth.connectGithub()]);
   assert.deepEqual(prompt,same);
+  assert.equal(auth.githubApprovalPending(),true);
   assert.equal(prompt.verificationUrl,'https://github.com/login/device');
   assert.equal(prompt.userCode,'WXYZ-1234');
   assert.ok(!JSON.stringify(prompt).includes('private-device-code'));
@@ -80,6 +81,7 @@ test('browser approval is the default, waits for GitHub and returns only the ver
   advance(1); responses.push({access_token:'granted-session-token',expires_in:30});
   const [owner, again] = await Promise.all([auth.githubStatus(),auth.githubStatus()]);
   assert.equal(owner.login,'studio');
+  assert.equal(auth.githubApprovalPending(),false);
   assert.deepEqual(owner,again);
   assert.ok(!JSON.stringify(owner).includes('granted-session-token'));
   assert.equal(env.GH_TOKEN,'granted-session-token');

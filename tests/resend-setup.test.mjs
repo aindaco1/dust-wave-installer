@@ -93,9 +93,11 @@ test('Resend approval reports denial, callback failure, link expiry and grant li
   };
   assert.equal(conn.resendStatus(s).status, 'idle');
   const denied = await start();
+  assert.equal(conn.hasPendingApproval(), true);
   denied.searchParams.set('error', 'access_denied');
   assert.match((await conn.callback(denied)).html, /declined/);
   assert.equal(conn.resendStatus(s).status, 'denied');
+  assert.equal(conn.hasPendingApproval(), false);
   assert.equal(conn.resendStatus({ ...s, repo: 'unrelated' }).status, 'idle');
   await assert.rejects(conn.callback(denied), /expired/);
   const old = await start();

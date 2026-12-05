@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { sha256File } from '@dustwave/release-core/file-integrity';
 import {
   cp,
   lstat,
@@ -67,6 +67,9 @@ const layout = join(scratch, 'image'),
 const dmgName =
   'Dust-Wave-Installer-' + version + '-macOS-' + process.arch + '.dmg';
 const dmg = join(scratch, dmgName);
+const archiveName = dmgName.replace(/\.dmg$/, '.app.tar.gz');
+const archive = join(scratch, archiveName);
+const revision = run('git', ['-C', root, 'rev-parse', 'HEAD']).trim();
 const attest = {};
 const sign = (path, options = []) =>
   run('codesign', [
@@ -182,6 +185,23 @@ try {
     if ((await readlink(join(mount, 'Applications'))) !== '/Applications')
       throw new Error('Missing Applications shortcut.');
     const mounted = join(mount, name);
+    // Archive the exact stapled bundle the owner receives in the disk image.
+    run('/usr/bin/tar', [
+      '--no-xattrs',
+      '--no-mac-metadata',
+      '-czf',
+      archive,
+      '-C',
+      mount,
+      name,
+    ]);
+    const extracted = join(scratch, 'updater');
+    await mkdir(extracted);
+    run('/usr/bin/tar', ['-xzf', archive, '-C', extracted]);
+    const candidate = join(extracted, name);
+    run('codesign', ['--verify', '--deep', '--strict', candidate]);
+    run('xcrun', ['stapler', 'validate', candidate]);
+    run('spctl', ['--assess', '--type', 'execute', candidate]);
     run('codesign', ['--verify', '--deep', '--strict', mounted]);
     run('xcrun', ['stapler', 'validate', mounted]);
     run(process.execPath, [
@@ -191,9 +211,16 @@ try {
   } finally {
     run('hdiutil', ['detach', mount]);
   }
-  const hash = createHash('sha256')
-    .update(await readFile(dmg))
-    .digest('hex');
+  const hash = sha256File(dmg);
+  await cp(archive, join(output, archiveName));
+  await writeFile(
+    join(output, archiveName + '.build.json'),
+    JSON.stringify(
+      { version, revision, archive: sha256File(archive), dmg: hash },
+      null,
+      2,
+    ) + '\n',
+  );
   // ditto preserves the staple and bundle metadata on filesystems with xattrs.
   run('ditto', [app, join(output, name)]);
   await cp(dmg, join(output, dmgName));

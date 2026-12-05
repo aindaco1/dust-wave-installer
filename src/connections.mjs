@@ -213,7 +213,7 @@ export function connections(getOrigin, { hosted = false, native = false, deviceL
         !/^[a-z\d-]+$/.test(client.slug)
       )
         throw new Error('The publishing app belongs to a different GitHub owner.');
-      publishing.set(key(r.s), { clientId: client.client_id, pem: client.pem });
+      publishing.set(key(r.s), { clientId: client.client_id, pem: client.pem, installApprovalUntil: Date.now() + 15 * 60_000 });
       return {
         html:
           '<h1>Choose your publishing repository</h1><p>On GitHub, select only ' +
@@ -277,6 +277,7 @@ export function connections(getOrigin, { hosted = false, native = false, deviceL
       throw new Error(
         'The publishing app is not installed on the selected repository.',
       );
+    delete g.installApprovalUntil;
     return {
       githubClientId: g.clientId,
       githubInstallationId: String(install.id),
@@ -425,6 +426,13 @@ export function connections(getOrigin, { hosted = false, native = false, deviceL
   }
   return {
     connectCloudflare,
+    hasPendingApproval() {
+      const now = Date.now();
+      return [...pending.values()].some(p => p.until > now && (
+        p.kind !== 'resend' || (resendAttempts.get(key(p.s)) === p.attempt && p.attempt.status === 'pending' && p.attempt.until > now)
+      )) || [...deviceApprovals.values()].some(job => !job.error && !job.session)
+        || [...publishing.values()].some(app => app.installApprovalUntil > now);
+    },
     stopApprovals: () => {
       for (const job of deviceApprovals.values()) job.controller.abort();
       deviceApprovals.clear();

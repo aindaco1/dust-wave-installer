@@ -94,5 +94,5 @@ export function nativeGithubAuth({ clientId = installerClientId, request = fetch
     if (!/^[A-Za-z0-9_]{15,512}$/.test(token)) throw Error('Enter the complete GitHub access token.');
     return accept(token);
   }
-  return { connectGithub: connect, githubStatus: status, githubToken };
+  return { connectGithub: connect, githubStatus: status, githubToken, githubApprovalPending: () => Boolean(starting || (approval && now() < approval.until)) };
 }
