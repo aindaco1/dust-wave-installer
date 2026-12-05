@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="light" />
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/style.css" />
+    <title>Dust Wave Installer</title>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="mast">
+      <div class="top">
+        <a class="brand" href="/" id="home"
+          ><span class="wave" aria-hidden="true"><i></i><i></i><i></i></span
+          ><span>Dust Wave <strong>Installer</strong></span></a
+        >
+        <nav aria-label="Installer">
+          <button type="button" id="nav-install">Install an app</button>
+          <button type="button" id="nav-update">Check for updates</button>
+        </nav>
+      </div>
+    </header>
+    <main id="main" tabindex="-1">
+      <div id="view">
+        <h1>Dust Wave Installer</h1>
+        <p>Loading the app catalog…</p>
+      </div>
+      <p id="notice" role="status" aria-live="polite" tabindex="-1"></p>
+    </main>
+    <noscript>Enable JavaScript and open the installer from its local launcher.</noscript>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

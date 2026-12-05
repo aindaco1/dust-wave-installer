@@ -1,0 +1,47 @@
+name: Optimize uploaded media
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        type: choice
+        description: Files to optimize
+        options: [changed, all]
+        default: changed
+permissions:
+  contents: write
+  pull-requests: write
+concurrency:
+  group: optimize-media
+  cancel-in-progress: false
+jobs:
+  optimize:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: recursive
+          fetch-depth: 2
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.22.1'
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg webp python3-pil
+      - name: Prepare media
+        env:
+          SCOPE: ${{ inputs.scope }}
+        run: |
+          if test "$SCOPE" = all; then
+            node scripts/optimize-media.mjs --write
+          else
+            node scripts/optimize-media.mjs --write --changed
+          fi
+      - name: Open a review of the changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if test -z "$(git status --porcelain)"; then exit 0; fi
+          branch="media/optimization-${GITHUB_RUN_ID}"
+          git switch -c "$branch"
+          git add -A
+          git -c user.name="Media workflow" -c user.email="actions@users.noreply.github.com" commit -m "Prepare uploaded media"
+          git push origin "$branch"
+          gh pr create --base main --head "$branch" --title "Prepare uploaded media" --body "Review the generated media before publishing."

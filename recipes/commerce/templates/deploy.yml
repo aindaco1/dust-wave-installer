@@ -1,0 +1,45 @@
+name: Publish site
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Revision to publish
+        default: main
+      reason:
+        description: Publication reason
+permissions:
+  contents: read
+concurrency:
+  group: deploy-commerce
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: recursive
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.22.1'
+      - run: bundle exec jekyll build && node scripts/stage-site.mjs
+        env:
+          JEKYLL_ENV: production
+      - name: Build and check the Worker from the same content revision
+        run: npm ci --prefix worker && node scripts/prepare-worker.mjs && npm --prefix worker run check
+      - name: Publish the Worker and site
+        if: vars.CLOUDFLARE_ACCOUNT_ID != '' && vars.CLOUDFLARE_PAGES_PROJECT != ''
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PAGES_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
+        run: |
+          npm --prefix worker run deploy
+          worker/node_modules/.bin/wrangler pages deploy _site --project-name "$PAGES_PROJECT" --branch main

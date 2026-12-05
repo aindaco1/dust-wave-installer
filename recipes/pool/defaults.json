@@ -1,0 +1,115 @@
+{
+  "debug": {
+    "console_logging_enabled": false,
+    "verbose_console_logging": false
+  },
+  "design": {
+    "font_body": "\"Inter\", sans-serif",
+    "font_display": "Inter, sans-serif",
+    "layout_max_width": "1000px",
+    "radius_sm": "3px",
+    "radius_chip": "4px",
+    "radius_lg": "6px",
+    "radius_md": "10px",
+    "radius_xl": "14px",
+    "color_text": "#252930",
+    "color_text_strong": "#101215",
+    "color_text_muted": "#5d6573",
+    "color_text_soft": "#7b8494",
+    "color_page_background": "#f5f5f2",
+    "color_surface_base": "#ffffff",
+    "color_surface_subtle": "#f0f1ed",
+    "color_surface_soft": "#e8ebe5",
+    "color_surface_strong": "#d9ddd5",
+    "color_border": "#d2d7df",
+    "color_border_strong": "#9ea7b5",
+    "color_border_soft": "#e3e6eb",
+    "color_primary": "#101215",
+    "color_primary_soft": "#858e99",
+    "color_primary_border": "#07080a",
+    "color_primary_hover": "#000000",
+    "color_primary_focus_ring": "rgba(16, 18, 21, 0.08)",
+    "color_page_background_overlay": "rgba(245, 245, 242, 0.92)",
+    "color_surface_base_overlay": "rgba(255, 255, 255, 0.95)",
+    "color_surface_subtle_overlay": "rgba(240, 241, 237, 0.9)",
+    "color_success": "#28a745",
+    "color_danger_soft": "rgba(220, 53, 69, 0.08)",
+    "color_danger_softer": "rgba(220, 53, 69, 0.1)",
+    "color_progress": "#000000",
+    "surface_tint_softer": "rgba(16, 18, 21, 0.015)",
+    "surface_tint_soft": "rgba(16, 18, 21, 0.025)",
+    "surface_tint_medium": "rgba(16, 18, 21, 0.04)",
+    "surface_tint_hover": "rgba(16, 18, 21, 0.055)",
+    "surface_tint_strong": "rgba(16, 18, 21, 0.07)"
+  },
+  "performance": {
+    "intent_prefetch_enabled": true,
+    "intent_prefetch_delay_ms": 90,
+    "intent_prefetch_limit": 3
+  },
+  "i18n": {
+    "default_lang": "en",
+    "supported_langs": [
+      "en",
+      "es"
+    ],
+    "language_labels": {
+      "en": "English",
+      "es": "Español"
+    },
+    "pages": {
+      "home": {
+        "en": "/",
+        "es": "/es/"
+      },
+      "about": {
+        "en": "/about/",
+        "es": "/es/about/"
+      },
+      "terms": {
+        "en": "/terms/",
+        "es": "/es/terms/"
+      },
+      "manage": {
+        "en": "/manage/",
+        "es": "/es/manage/"
+      },
+      "admin": {
+        "en": "/admin/",
+        "es": "/es/admin/"
+      },
+      "community_index": {
+        "en": "/community/",
+        "es": "/es/community/"
+      },
+      "creator_campaign_checklist": {
+        "en": "/creator-campaign-checklist/",
+        "es": "/es/creator-campaign-checklist/"
+      }
+    }
+  },
+  "sass": {
+    "sass_dir": "assets/partials",
+    "load_paths": [
+      "shared/dust-wave-platform/packages/design-core/styles"
+    ],
+    "style": "compressed"
+  },
+  "collections": {
+    "campaigns": {
+      "output": true,
+      "permalink": "/campaigns/:slug/"
+    }
+  },
+  "shipping": {
+    "fallback_flat_rate": 0,
+    "free_shipping_default": true,
+    "default_option": "standard",
+    "origin_country": "US",
+    "origin_zip": "",
+    "usps": {
+      "enabled": false
+    },
+    "presets": {}
+  }
+}

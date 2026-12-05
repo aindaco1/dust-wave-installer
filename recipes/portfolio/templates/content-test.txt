@@ -1,0 +1,16 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { publicCatalog, validateCatalog } from '../lib/content.mjs';
+import { bio, shell } from '../lib/views.mjs';
+
+test('published catalog passes production validation and renders its owner identity', async () => {
+  const source = JSON.parse(await readFile('content/catalog.json', 'utf8'));
+  const catalog = publicCatalog(validateCatalog(source, { production: true }));
+  assert.ok(shell(catalog, { title: 'Bio', body: bio(catalog) }).includes('<main'));
+});
+
+test('production refuses a sample portfolio', async () => {
+  const catalog = JSON.parse(await readFile('content/catalog.json', 'utf8'));
+  assert.throws(() => validateCatalog({ ...catalog, demo: true }, { production: true }), /sample content/);
+});

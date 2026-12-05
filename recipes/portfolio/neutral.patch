@@ -1,0 +1,194 @@
+--- a/lib/content.mjs
++++ b/lib/content.mjs
+@@ -77,3 +77,3 @@
+   "content-type": "application/pdf",
+-  "content-disposition": 'attachment; filename="R-Barela-Bio-and-Resume.pdf"',
++  "content-disposition": 'attachment; filename="bio-and-resume.pdf"',
+ };
+@@ -81,5 +81,5 @@
+   typeof value === "string" &&
+-  (value === BIO_PDF_PATH || /^\/assets\/documents\/[a-f0-9]{64}\.pdf$/.test(value));
++  (/^\/assets\/documents\/[a-f0-9]{64}\.pdf$/.test(value));
+ export const bioPdf = (profile) =>
+-  profile.bioPdf ?? { src: BIO_PDF_PATH, name: "R-Barela-Bio-and-Resume.pdf" };
++  profile.bioPdf ?? { src: "", name: "" };
+ export function validatePdf(bytes) {
+@@ -253,4 +253,4 @@
+     ["email", 200, false],
+-    ["instagram", 300, true],
+-    ["imdb", 300, true],
++    ["instagram", 300, false],
++    ["imdb", 300, false],
+     ["url", 300, false],
+@@ -276,3 +276,3 @@
+   requireThat(
+-    /^https:\/\/www\.instagram\.com\/[\w.]+\/?$/.test(p.instagram),
++    !p.instagram || /^https:\/\/www\.instagram\.com\/[\w.]+\/?$/.test(p.instagram),
+     "Use an Instagram profile URL.",
+@@ -280,3 +280,3 @@
+   requireThat(
+-    /^https:\/\/www\.imdb\.com\/name\/nm\d+\/$/.test(p.imdb),
++    !p.imdb || /^https:\/\/www\.imdb\.com\/name\/nm\d+\/$/.test(p.imdb),
+     "Use an IMDb name URL.",
+@@ -289,4 +289,4 @@
+     requireThat(
+-      p.url && p.email,
+-      "Set the real domain and contact email before production.",
++      p.url,
++      "Set the public site domain before production.",
+     );
+@@ -400,3 +400,2 @@
+ 
+-export const BIO_PDF_PATH = "/assets/documents/r-barela-bio-resume.pdf";
+ export const entryPath = (e) =>
+--- a/lib/views.mjs
++++ b/lib/views.mjs
+@@ -7,3 +7,2 @@
+   renderImage,
+-  bioPdf,
+   bioBlocks,
+@@ -105,3 +104,3 @@
+     (p.portrait ? renderImage({ src: p.portrait, alt: `Portrait of ${p.name}` }) : "");
+-  return `<section class="about bio"><p class="eyebrow">Artist / Filmmaker</p><h1>Bio</h1><div class="about-body"><aside class="bio-summary" aria-label="Introduction and contact"><p class="about-lead">${esc(p.intro)}</p><p class="bio-download"><a href="${esc(bioPdf(p).src)}" download="R-Barela-Bio-and-Resume.pdf">Download bio & résumé <span>PDF ↓</span></a></p>${media ? `<div class="bio-media">${media}</div>` : ""}<section id="contact" class="contact"><h2>For projects and collaborations</h2>${p.email ? `<a class="contact-link" href="mailto:${esc(p.email)}">${esc(p.email)} ↗</a>` : `<a class="contact-link" href="${esc(p.instagram)}">Get in touch on Instagram ↗</a>`}<div class="social-links"><a href="${esc(p.instagram)}" target="_blank" rel="noopener noreferrer">Instagram ↗</a><a href="${esc(p.imdb)}" target="_blank" rel="noopener noreferrer">IMDb ↗</a></div></section></aside><div class="reading bio-reading">${renderBlocks(blocks.slice(split))}</div></div></section>`;
++  return `<section class="about bio"><p class="eyebrow">Artist / Filmmaker</p><h1>Bio</h1><div class="about-body"><aside class="bio-summary" aria-label="Introduction and contact"><p class="about-lead">${esc(p.intro)}</p>${p.bioPdf ? `<p class="bio-download"><a href="${esc(p.bioPdf.src)}" download="bio-and-resume.pdf">Download bio & résumé <span>PDF ↓</span></a></p>` : ""}${media ? `<div class="bio-media">${media}</div>` : ""}<section id="contact" class="contact"><h2>For projects and collaborations</h2>${p.email ? `<a class="contact-link" href="mailto:${esc(p.email)}">${esc(p.email)} ↗</a>` : ""}<div class="social-links">${p.instagram ? `<a href="${esc(p.instagram)}" target="_blank" rel="noopener noreferrer">Instagram ↗</a>` : ""}${p.imdb ? `<a href="${esc(p.imdb)}" target="_blank" rel="noopener noreferrer">IMDb ↗</a>` : ""}</div></section></aside><div class="reading bio-reading">${renderBlocks(blocks.slice(split))}</div></div></section>`;
+ }
+@@ -122,3 +121,3 @@
+   const previewMessage = published.some((e) => e.kind === "project" && e.sample)
+-    ? "Includes sample projects and stock imagery."
++    ? "Sample content — replace before launch."
+     : published.some((e) => e.sample)
+@@ -132,3 +131,3 @@
+       : null);
+-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title === p.name ? title : `${title} — ${p.name}`)}</title><meta name="description" content="${esc(description)}">${catalog.demo || preview ? '<meta name="robots" content="noindex,nofollow">' : ""}${canonical ? `<link rel="canonical" href="${esc(canonical)}"><meta property="og:url" content="${esc(canonical)}">` : ""}<meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(description)}"><meta property="og:type" content="website">${canonical && shareImage?.src ? `<meta property="og:image" content="${esc(p.url + shareImage.src)}"><meta property="og:image:alt" content="${esc(shareImage.alt)}">` : ""}<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/css/site.css">${preview ? "" : '<script src="/assets/js/site.js" defer></script>'}</head><body${writingPage ? ' class="page-writing"' : ""}><a class="skip-link" href="#main">Skip to content</a>${catalog.demo ? `<div class="sample-notice"><span>Preview edition</span> ${previewMessage}</div>` : ""}<header class="masthead"><div class="top-line"><a class="identity" href="/">${esc(p.name)}</a><nav aria-label="Main"><a href="/" ${path === "/" ? 'aria-current="page"' : ""}>Work</a><a href="/writing/" ${writingPage ? 'aria-current="page"' : ""}>Writing</a><a href="/bio/" ${path === "/bio/" ? 'aria-current="page"' : ""}>Bio</a></nav></div></header><main id="main">${body}</main><footer><a class="footer-name" href="/">${esc(p.name)}</a><p>Art / Makeup / Props / Sets / Film</p><div><a href="${esc(p.instagram)}">Instagram ↗</a><a href="${esc(p.imdb)}">IMDb ↗</a></div><small>${catalog.demo ? `Preview portfolio${hasStockPhotos ? " · Sample imagery: Pexels" : ""}` : "© " + new Date().getFullYear() + " " + esc(p.name)}</small></footer></body></html>`;
++  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title === p.name ? title : `${title} — ${p.name}`)}</title><meta name="description" content="${esc(description)}">${catalog.demo || preview ? '<meta name="robots" content="noindex,nofollow">' : ""}${canonical ? `<link rel="canonical" href="${esc(canonical)}"><meta property="og:url" content="${esc(canonical)}">` : ""}<meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(description)}"><meta property="og:type" content="website">${canonical && shareImage?.src ? `<meta property="og:image" content="${esc(p.url + shareImage.src)}"><meta property="og:image:alt" content="${esc(shareImage.alt)}">` : ""}<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/css/site.css">${preview ? "" : '<script src="/assets/js/site.js" defer></script>'}</head><body${writingPage ? ' class="page-writing"' : ""}><a class="skip-link" href="#main">Skip to content</a>${catalog.demo ? `<div class="sample-notice"><span>Preview edition</span> ${previewMessage}</div>` : ""}<header class="masthead"><div class="top-line"><a class="identity" href="/">${esc(p.name)}</a><nav aria-label="Main"><a href="/" ${path === "/" ? 'aria-current="page"' : ""}>Work</a><a href="/writing/" ${writingPage ? 'aria-current="page"' : ""}>Writing</a><a href="/bio/" ${path === "/bio/" ? 'aria-current="page"' : ""}>Bio</a></nav></div></header><main id="main">${body}</main><footer><a class="footer-name" href="/">${esc(p.name)}</a><p>Portfolio</p><div>${p.instagram ? `<a href="${esc(p.instagram)}">Instagram ↗</a>` : ""}${p.imdb ? `<a href="${esc(p.imdb)}">IMDb ↗</a>` : ""}</div><small>${catalog.demo ? `Preview portfolio${hasStockPhotos ? " · Sample illustrations" : ""}` : "© " + new Date().getFullYear() + " " + esc(p.name)}</small></footer></body></html>`;
+ }
+@@ -169,3 +168,3 @@
+     .slice(0, 2);
+-  return `<article class="writing-article"><a class="back-link" href="/writing/">← All writing</a><div class="writing-article-grid"><header class="writing-heading"><p class="eyebrow"><span class="writing-label">Writing</span>${entry.sample ? " <span>Sample piece</span>" : ""}</p><h1>${esc(entry.title)}</h1>${entry.intro ? `<p class="writing-deck">${esc(entry.intro)}</p>` : ""}</header><aside class="writing-details" aria-label="About this writing"><dl><dt>${entry.sample ? "Text" : "Written by"}</dt><dd>${entry.sample ? "Demonstration copy" : esc(catalog.profile.name)}</dd><dt>Published</dt><dd><time datetime="${entry.date}">${writtenDate(entry.date)}</time></dd><dt>Reading time</dt><dd>${readingTime(entry)}</dd>${topics.length ? `<dt>Topics</dt><dd class="tags">${topics.map((t) => `<a href="${termPath("categories", t)}">${esc(t.label)}</a>`).join("")}</dd>` : ""}${tags.length ? `<dt>Filed under</dt><dd class="tags">${tags.map((t) => `<a href="${termPath("tags", t)}">${esc(t.label)}</a>`).join("")}</dd>` : ""}</dl></aside><div class="writing-body">${entry.cover.src ? `<figure class="writing-cover">${renderImage(entry.cover, { lead: true })}${entry.cover.caption ? `<figcaption>${esc(entry.cover.caption)}</figcaption>` : ""}</figure>` : ""}${renderBlocks(entry.blocks)}${entry.credits ? `<section class="credits reading"><h2>${entry.sample ? "About this sample" : "Notes"}</h2><p>${esc(entry.credits)}</p></section>` : ""}<p class="writing-end"><span aria-hidden="true">■</span> ${entry.sample ? "Sample text for layout review; not written by R. Barela." : esc(catalog.profile.name)}</p></div></div></article><section class="writing-more"><div class="section-heading writing-section-heading"><h2>${related.length ? "Keep reading" : "More writing"}</h2><a href="/writing/">All writing ↗</a></div>${related.length ? writingList(related) : "<p>More notes and essays will find a home here.</p>"}</section>`;
++  return `<article class="writing-article"><a class="back-link" href="/writing/">← All writing</a><div class="writing-article-grid"><header class="writing-heading"><p class="eyebrow"><span class="writing-label">Writing</span>${entry.sample ? " <span>Sample piece</span>" : ""}</p><h1>${esc(entry.title)}</h1>${entry.intro ? `<p class="writing-deck">${esc(entry.intro)}</p>` : ""}</header><aside class="writing-details" aria-label="About this writing"><dl><dt>${entry.sample ? "Text" : "Written by"}</dt><dd>${entry.sample ? "Demonstration copy" : esc(catalog.profile.name)}</dd><dt>Published</dt><dd><time datetime="${entry.date}">${writtenDate(entry.date)}</time></dd><dt>Reading time</dt><dd>${readingTime(entry)}</dd>${topics.length ? `<dt>Topics</dt><dd class="tags">${topics.map((t) => `<a href="${termPath("categories", t)}">${esc(t.label)}</a>`).join("")}</dd>` : ""}${tags.length ? `<dt>Filed under</dt><dd class="tags">${tags.map((t) => `<a href="${termPath("tags", t)}">${esc(t.label)}</a>`).join("")}</dd>` : ""}</dl></aside><div class="writing-body">${entry.cover.src ? `<figure class="writing-cover">${renderImage(entry.cover, { lead: true })}${entry.cover.caption ? `<figcaption>${esc(entry.cover.caption)}</figcaption>` : ""}</figure>` : ""}${renderBlocks(entry.blocks)}${entry.credits ? `<section class="credits reading"><h2>${entry.sample ? "About this sample" : "Notes"}</h2><p>${esc(entry.credits)}</p></section>` : ""}<p class="writing-end"><span aria-hidden="true">■</span> ${entry.sample ? "Sample text for layout review." : esc(catalog.profile.name)}</p></div></div></article><section class="writing-more"><div class="section-heading writing-section-heading"><h2>${related.length ? "Keep reading" : "More writing"}</h2><a href="/writing/">All writing ↗</a></div>${related.length ? writingList(related) : "<p>More notes and essays will find a home here.</p>"}</section>`;
+ }
+--- a/admin/admin.mjs
++++ b/admin/admin.mjs
+@@ -36,3 +36,3 @@
+ const $ = (selector) => document.querySelector(selector),
+-  key = "r-barela-recovery-v1";
++  key = "portfolio-recovery-v1";
+ let data,
+@@ -125,3 +125,3 @@
+   a.href = url;
+-  a.download = "r-barela-recovery.json";
++  a.download = "portfolio-recovery.json";
+   a.click();
+@@ -943,3 +943,3 @@
+     "beforeend",
+-    '<section class="pdf-upload" aria-labelledby="pdf-title"><h2 id="pdf-title">Downloadable bio & résumé PDF</h2><p><a id="bio-pdf-download" download="R-Barela-Bio-and-Resume.pdf"></a></p><label>Upload or replace PDF<input id="bio-pdf-upload" type="file" accept="application/pdf,.pdf"></label></section>',
++    '<section class="pdf-upload" aria-labelledby="pdf-title"><h2 id="pdf-title">Downloadable bio & résumé PDF</h2><p><a id="bio-pdf-download" download="bio-and-resume.pdf"></a></p><label>Upload or replace PDF<input id="bio-pdf-upload" type="file" accept="application/pdf,.pdf"></label></section>',
+   );
+@@ -950,2 +950,6 @@
+     link.removeAttribute("href");
++    if (!pdf.src) {
++      link.textContent = "No PDF uploaded.";
++      return;
++    }
+     mediaURL(pdf.src).then(url => { if (bioPdf(p).src === pdf.src) link.href = url; }).catch(error => feedback(error.message, true));
+@@ -993,3 +997,3 @@
+     "beforeend",
+-    `<details class="writing-options"><summary>Contact, links & site settings</summary><div class="fields">${field("Public contact email", p.email, 'data-profile="email"', { type: "email" })}${field("Public site URL", p.url, 'data-profile="url"', { type: "url", hint: "Add the real HTTPS domain before launch." })}${field("Instagram", p.instagram, 'data-profile="instagram"', { type: "url" })}${field("IMDb", p.imdb, 'data-profile="imdb"', { type: "url" })}<label class="check full"><input id="sample-site" type="checkbox" ${data.demo ? "checked" : ""}>Sample portfolio — show the preview notice and keep search indexing off</label></div><p class="hint">Production publishing requires real content, the domain and a contact email. Turning off the notice alone does not approve sample projects for production.</p></details>`,
++    `<details class="writing-options"><summary>Contact, links & site settings</summary><div class="fields">${field("Public contact email", p.email, 'data-profile="email"', { type: "email" })}${field("Public site URL", p.url, 'data-profile="url"', { type: "url", hint: "Add the real HTTPS domain before launch." })}${field("Instagram", p.instagram, 'data-profile="instagram"', { type: "url" })}${field("IMDb", p.imdb, 'data-profile="imdb"', { type: "url" })}<label class="check full"><input id="sample-site" type="checkbox" ${data.demo ? "checked" : ""}>Sample portfolio — show the preview notice and keep search indexing off</label></div><p class="hint">Production publishing requires real content and the public domain. Turning off the notice alone does not approve sample projects for production.</p></details>`,
+   );
+--- a/admin/session.mjs
++++ b/admin/session.mjs
+@@ -2,3 +2,3 @@
+ import { isMediaPath, isPdfPath, isVideoPath, esc } from "../lib/content.mjs";
+-const tokenKey = "r-barela-editor-session-v1";
++const tokenKey = "portfolio-editor-session-v1";
+ const endpoint = document.body.dataset.apiBase || "";
+--- a/admin/index.html
++++ b/admin/index.html
+@@ -7,3 +7,3 @@
+     <meta name="robots" content="noindex,nofollow" />
+-    <title>Editor — R. Barela</title>
++    <title>Editor — Portfolio</title>
+     <link rel="icon" href="/assets/favicon.svg" />
+@@ -16,3 +16,3 @@
+       <button id="sign-out" hidden>Sign out</button>
+-      <a href="/admin/" class="brand">R. Barela <span>/ Editor</span></a
++      <a href="/admin/" class="brand">Portfolio <span>/ Editor</span></a
+       ><a
+--- a/worker/auth.mjs
++++ b/worker/auth.mjs
+@@ -60,3 +60,3 @@
+       headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, "content-type": "application/json", "idempotency-key": `portfolio-login/${hash}` },
+-      body: JSON.stringify(prepareResendEmail({ from: env.EMAIL_FROM, to: [email], subject: "Sign in to the R. Barela editor", text: `Open this link to sign in to your portfolio editor:\n\n${link}\n\nThis link works once and expires in 15 minutes. If you did not request it, you can ignore this email.` })),
++      body: JSON.stringify(prepareResendEmail({ from: env.EMAIL_FROM, to: [email], subject: "Sign in to your portfolio editor", text: `Open this link to sign in to your portfolio editor:\n\n${link}\n\nThis link works once and expires in 15 minutes. If you did not request it, you can ignore this email.` })),
+       signal: AbortSignal.timeout(15000),
+--- a/worker/github-store.mjs
++++ b/worker/github-store.mjs
+@@ -67,3 +67,3 @@
+         "content-type": "application/json",
+-        "user-agent": "r-barela-portfolio",
++        "user-agent": "portfolio-editor",
+       },
+@@ -86,3 +86,3 @@
+     accept: "application/vnd.github+json",
+-    "user-agent": "r-barela-portfolio",
++    "user-agent": "portfolio-editor",
+     "x-github-api-version": "2022-11-28",
+@@ -94,3 +94,3 @@
+     token,
+-    userAgent: "r-barela-portfolio",
++    userAgent: "portfolio-editor",
+     maxContentBytes: MAX_VIDEO_BYTES,
+@@ -176,3 +176,3 @@
+       const files = new Set(inventory.tree.filter(file => file.type === "blob").map(file => file.path));
+-      for (const path of [...mediaReferences(catalog, true), ...videoReferences(catalog, true), bioPdf(catalog.profile).src]) {
++      for (const path of [...mediaReferences(catalog, true), ...videoReferences(catalog, true), bioPdf(catalog.profile).src].filter(Boolean)) {
+         if (!files.has(path.slice(1)))
+--- a/scripts/build.mjs
++++ b/scripts/build.mjs
+@@ -147,6 +147,9 @@
+   await cp("assets/favicon.svg", `${source}/assets/favicon.svg`);
+-  const pdf = bioPdf(catalog.profile), pdfBytes = await readAsset(pdf.src);
+-  validatePdf(pdfBytes);
+-  await mkdir(dirname(`${source}${pdf.src}`), { recursive: true });
+-  await writeFile(`${source}${pdf.src}`, pdfBytes);
++  const pdf = bioPdf(catalog.profile);
++  if (pdf.src) {
++    const pdfBytes = await readAsset(pdf.src);
++    validatePdf(pdfBytes);
++    await mkdir(dirname(`${source}${pdf.src}`), { recursive: true });
++    await writeFile(`${source}${pdf.src}`, pdfBytes);
++  }
+   await writeFile(
+--- a/scripts/local-store.mjs
++++ b/scripts/local-store.mjs
+@@ -26,3 +26,11 @@
+     );
+-    state = { catalog: seed, published: seed };
++    let draft = seed;
++    if (!process.env.SEED_CATALOG) {
++      try {
++        draft = JSON.parse(await readFile("_editor/catalog.json", "utf8")).catalog;
++      } catch (error) {
++        if (error.code !== "ENOENT") throw error;
++      }
++    }
++    state = { catalog: draft, published: seed };
+   }
+--- a/.github/workflows/pages.yml
++++ b/.github/workflows/pages.yml
+@@ -21,4 +21,12 @@
+           submodules: recursive
+-          token: ${{ secrets.PLATFORM_READ_TOKEN || github.token }}
+-      - uses: ./.github/actions/verify-site
++      - uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b
++        with:
++          ruby-version: '3.3'
++          bundler-cache: true
++      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
++        with:
++          node-version: '26.12.1'
++          cache: npm
++      - run: npm ci
++      - run: npm test
+       - run: npm run build:production

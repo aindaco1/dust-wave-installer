@@ -1,0 +1,300 @@
+import { randomBytes, createHash, createPrivateKey, sign } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { cloudflareLogin } from './cloudflare-login.mjs';
+import { api } from './transport.mjs';
+import { ghApi as ghPublic } from './projects.mjs';
+
+const rnd = () => randomBytes(32).toString('base64url');
+const key = (s) => (s.owner + '/' + s.repo).toLowerCase();
+const enc = (v) => Buffer.from(JSON.stringify(v)).toString('base64url');
+export function openBrowser(url) {
+  const [cmd, args] =
+    process.platform === 'darwin'
+      ? ['open', [url]]
+      : process.platform === 'win32'
+        ? ['rundll32.exe', ['url.dll,FileProtocolHandler', url]]
+        : ['xdg-open', [url]];
+  const child = spawn(cmd, args, {
+    stdio: 'ignore',
+    shell: false,
+    detached: true,
+  });
+  child.on('error', () => {});
+  child.unref();
+}
+export function connections(getOrigin) {
+  const pending = new Map(),
+    granted = new Map(),
+    publishing = new Map();
+  const cloudflare = new Map();
+  let githubLogin;
+  function remember(value) {
+    for (const [k, p] of pending) if (p.until < Date.now()) pending.delete(k);
+    const id = rnd();
+    pending.set(id, { ...value, until: Date.now() + 15 * 60_000 });
+    return id;
+  }
+  function take(id, kind) {
+    const row = pending.get(id);
+    if (!row || row.kind !== kind || row.until < Date.now())
+      throw new Error(
+        'Approval link expired. Start this connection again in the installer.',
+      );
+    pending.delete(id);
+    return row;
+  }
+  async function connectResend(s) {
+    const redirect = getOrigin() + '/oauth/resend';
+    const client = await api('https://api.resend.com/oauth/register', {
+      method: 'POST',
+      json: {
+        client_name: 'Dust Wave Installer',
+        redirect_uris: [redirect],
+        grant_types: ['authorization_code'],
+        response_types: ['code'],
+        scope: 'full_access',
+        token_endpoint_auth_method: 'none',
+      },
+    });
+    const verifier = rnd();
+    const state = remember({
+      kind: 'resend',
+      s,
+      client: client.client_id,
+      verifier,
+    });
+    const params = new URLSearchParams({
+      client_id: client.client_id,
+      redirect_uri: redirect,
+      response_type: 'code',
+      scope: 'full_access',
+      state,
+      code_challenge_method: 'S256',
+      code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+    });
+    return {
+      url: 'https://resend.com/oauth/authorize?' + params,
+      message: 'Approve one setup session in Resend, then return here.',
+    };
+  }
+  async function githubManifest(s) {
+    const githubUser = await ghPublic('users/' + s.owner);
+    const prefix =
+      githubUser.type === 'Organization'
+        ? 'organizations/' + s.owner + '/settings/apps/new'
+        : 'settings/apps/new';
+    const nonce = remember({ kind: 'form', s, prefix });
+    return {
+      url: getOrigin() + '/connect/github/' + nonce,
+      message: 'Open GitHub to register a publishing app for this repository.',
+    };
+  }
+  async function callback(url) {
+    if (url.pathname.startsWith('/connect/github/')) {
+      const { s, prefix } = take(url.pathname.split('/').at(-1), 'form');
+      const state = remember({ kind: 'github', s });
+      const manifest = {
+        name: ('Publish ' + s.repo + ' ' + rnd().slice(0, 5)).slice(0, 34),
+        url: s.siteUrl,
+        redirect_url: getOrigin() + '/oauth/github',
+        public: false,
+        default_permissions: { contents: 'write', actions: 'read' },
+        hook_attributes: { active: false },
+      };
+      return {
+        html:
+          '<h1>Register your publishing app</h1><p>GitHub will ask you to create this app. Install it on the repository you selected.</p><form method="post" action="https://github.com/' +
+          prefix +
+          '?state=' +
+          state +
+          '"><input type="hidden" name="manifest" value="' +
+          escapeHtml(JSON.stringify(manifest)) +
+          '"><button>Continue to GitHub</button></form>',
+      };
+    }
+    const type = url.pathname === '/oauth/github' ? 'github' : 'resend';
+    const r = take(url.searchParams.get('state'), type),
+      code = url.searchParams.get('code');
+    if (!code || !/^[\w.-]+$/.test(code) || code.length > 1500)
+      throw new Error(
+        'The provider did not approve this connection. You can retry from the installer.',
+      );
+    if (type === 'github') {
+      const client = await api(
+        'https://api.github.com/app-manifests/' +
+          encodeURIComponent(code) +
+          '/conversions',
+        {
+          method: 'POST',
+          headers: {
+            'User-Agent': 'Dust-Wave-Installer',
+            Accept: 'application/vnd.github+json',
+          },
+        },
+      );
+      if (
+        client.owner?.login?.toLowerCase() !== r.s.owner.toLowerCase() ||
+        !/^[a-z\d-]+$/.test(client.slug)
+      )
+        throw new Error(
+          'The publishing app belongs to a different GitHub owner.',
+        );
+      publishing.set(key(r.s), { clientId: client.client_id, pem: client.pem });
+      return {
+        html:
+          '<h1>Choose your publishing repository</h1><p>On GitHub, select only ' +
+          escapeHtml(r.s.repo) +
+          '. Then return to the installer and deploy the Worker.</p><a href="https://github.com/apps/' +
+          client.slug +
+          '/installations/new">Install publishing app on GitHub</a>',
+      };
+    }
+    const token = await api('https://api.resend.com/oauth/token', {
+      method: 'POST',
+      form: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: getOrigin() + '/oauth/resend',
+        client_id: r.client,
+        code_verifier: r.verifier,
+      }),
+    });
+    if (!token.access_token)
+      throw new Error('Resend did not return an authorization grant.');
+    granted.set(key(r.s), { token: token.access_token, client: r.client });
+    return {
+      html: '<h1>Resend connected</h1><p>Return to the installer to choose your sending domain.</p>',
+    };
+  }
+  async function githubKeys(s) {
+    const g = publishing.get(key(s));
+    if (!g) return {};
+    const now = Math.floor(Date.now() / 1000);
+    const unsigned =
+      enc({ alg: 'RS256', typ: 'JWT' }) +
+      '.' +
+      enc({ iat: now - 60, exp: now + 300, iss: g.clientId });
+    const jwt =
+      unsigned +
+      '.' +
+      sign('RSA-SHA256', Buffer.from(unsigned), g.pem).toString('base64url');
+    const install = await api(
+      'https://api.github.com/repos/' +
+        s.owner +
+        '/' +
+        s.repo +
+        '/installation',
+      { key: jwt, headers: { 'User-Agent': 'Dust-Wave-Installer' } },
+    );
+    if (install.account?.login?.toLowerCase() !== s.owner.toLowerCase())
+      throw new Error(
+        'The publishing app is not installed on the selected repository.',
+      );
+    return {
+      githubClientId: g.clientId,
+      githubInstallationId: String(install.id),
+      githubPrivateKey: createPrivateKey(g.pem)
+        .export({ type: 'pkcs8', format: 'pem' })
+        .toString(),
+    };
+  }
+  function connectGithub() {
+    if (!githubLogin || githubLogin.done) {
+      const job = {
+        message: 'Opening GitHub device authorization.',
+        done: false,
+      };
+      githubLogin = job;
+      const child = spawn(
+        'gh',
+        [
+          'auth',
+          'login',
+          '--hostname',
+          'github.com',
+          '--git-protocol',
+          'https',
+          '--web',
+        ],
+        { stdio: ['ignore', 'pipe', 'pipe'], shell: false },
+      );
+      const observe = (buf) => {
+        const m = buf.toString().match(/\b[A-Z\d]{4}-[A-Z\d]{4}\b/);
+        if (m)
+          job.message =
+            'Enter ' + m[0] + ' on GitHub, then check your GitHub connection.';
+      };
+      child.stdout.on('data', observe);
+      child.stderr.on('data', observe);
+      child.on('error', () => {
+        job.message = 'Install GitHub CLI and try connecting again.';
+        job.done = true;
+      });
+      child.on('close', (code) => {
+        if (!job.done)
+          job.message = code
+            ? 'GitHub login did not complete.'
+            : 'GitHub login complete.';
+        job.done = true;
+      });
+      const timeout = setTimeout(() => child.kill(), 300000);
+      timeout.unref();
+      child.on('close', () => clearTimeout(timeout));
+    }
+    return new Promise((resolve) =>
+      setTimeout(
+        () =>
+          resolve({
+            message: githubLogin.message,
+            links: [
+              {
+                label: 'Open GitHub device authorization',
+                url: 'https://github.com/login/device',
+              },
+            ],
+          }),
+        800,
+      ),
+    );
+  }
+  async function connectCloudflare(s) {
+    const { token, accounts } = await cloudflareLogin();
+    cloudflare.set(key(s), token);
+    return {
+      message:
+        'Connected. Select the Cloudflare account for this installation.',
+      accounts,
+    };
+  }
+  return {
+    connectCloudflare,
+    cloudflareKey: (s) => cloudflare.get(key(s)),
+    connectResend,
+    githubManifest,
+    githubKeys,
+    callback,
+    connectGithub,
+    resendKey: (s) => granted.get(key(s))?.token,
+    forget: async (s) => {
+      const value = granted.get(key(s));
+      granted.delete(key(s));
+      publishing.delete(key(s));
+      if (value)
+        await fetch('https://api.resend.com/oauth/revoke', {
+          method: 'POST',
+          body: new URLSearchParams({
+            token: value.token,
+            client_id: value.client,
+          }),
+          redirect: 'error',
+          signal: AbortSignal.timeout(5000),
+        }).catch(() => {});
+    },
+  };
+}
+function escapeHtml(s) {
+  return String(s)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('"', '&quot;');
+}
