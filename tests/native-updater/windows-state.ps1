@@ -28,10 +28,11 @@ foreach ($relative in @('dust-wave-installer.exe','gh.exe','dwi-node.exe','runti
   $item = Get-Item -LiteralPath (Join-Path $InstallDir $relative) -ErrorAction SilentlyContinue
   $files[$relative] = if ($item) { $item.Length } else { 0 }
 }
+$exeVersion = if (Test-Path $exe) { (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion }
 [ordered]@{
   registeredVersion = $registration.DisplayVersion
   registeredHere = ([string]$registration.InstallLocation).Trim('"') -eq $InstallDir
-  exeVersion = if (Test-Path $exe) { (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion }
+  exeVersion = $exeVersion
   files = $files
   desktopPids = @($apps | ForEach-Object { $_.ProcessId })
   sidecarPids = @($children | ForEach-Object { $_.ProcessId })

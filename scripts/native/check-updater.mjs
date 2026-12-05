@@ -2,6 +2,10 @@
 // The previous-version fixture is never uploaded. Its signer and loopback feed are test-only.
 import assert from 'node:assert/strict';
 import { previousCargoVersion } from '../../tests/native-updater/fixture-version.mjs';
+import {
+  windowsState,
+  servingWindowsGui,
+} from '../../tests/native-updater/windows-probe.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { createReadStream, existsSync } from 'node:fs';
 import {
@@ -121,24 +125,6 @@ const marker = join(temp, 'verified.txt');
 const password = randomUUID(),
   keyFile = join(temp, 'test.key');
 const windowsDir = join(temp, 'installed');
-function windowsState(stop = false) {
-  const output = run(
-    'powershell.exe',
-    [
-      '-NoProfile',
-      '-NonInteractive',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-File',
-      join(root, 'tests/native-updater/windows-state.ps1'),
-      '-InstallDir',
-      windowsDir,
-      ...(stop ? ['-Stop'] : []),
-    ],
-    { timeout: 20000 },
-  );
-  return stop ? null : JSON.parse(output);
-}
 let server,
   fixtureBundle,
   fixtureProcess,
@@ -146,6 +132,9 @@ let server,
   runtimeChecked = false;
 let standaloneBackup;
 try {
+  // Check the actual runner interpreter and probe before building a fixture or starting NSIS.
+  if (win && !syntaxCheck)
+    assert.deepEqual(windowsState(windowsDir).desktopPids, []);
   await mkdir(join(crate, 'src'), { recursive: true });
   await mkdir(join(crate, 'startup'));
   await Promise.all([
@@ -359,7 +348,7 @@ try {
       // is updated after all of those files, then /R launches the new app.
       await until(
         () => {
-          const state = windowsState();
+          const state = windowsState(windowsDir);
           return (
             state.registeredHere &&
             state.registeredVersion === version &&
@@ -376,28 +365,7 @@ try {
       );
       runtimeChecked = true;
       await until(
-        async () => {
-          for (const port of windowsState().ports) {
-            if (!Number.isSafeInteger(port) || port < 1 || port > 65535)
-              continue;
-            try {
-              const res = await fetch('http://127.0.0.1:' + port + '/', {
-                redirect: 'error',
-                signal: AbortSignal.timeout(3000),
-              });
-              if (
-                res.ok &&
-                (await res.text()).includes(
-                  '<title>Dust Wave Installer</title>',
-                )
-              )
-                return true;
-            } catch {
-              /* The service can still be starting. */
-            }
-          }
-          return false;
-        },
+        () => servingWindowsGui(windowsDir),
         'The desktop app launched by NSIS did not serve the installer GUI from its bundled sidecar.',
         120000,
       );
@@ -445,7 +413,7 @@ try {
     try {
       console.error(
         'Windows installation evidence',
-        JSON.stringify(windowsState()),
+        JSON.stringify(windowsState(windowsDir)),
       );
     } catch (inspectError) {
       console.error(inspectError.message);
@@ -466,7 +434,7 @@ try {
   }
   throw error;
 } finally {
-  if (win && existsSync(windowsDir)) windowsState(true);
+  if (win && existsSync(windowsDir)) windowsState(windowsDir, true);
   if (launched?.exitCode === null) {
     const stopped = once(launched, 'close');
     launched.kill();
