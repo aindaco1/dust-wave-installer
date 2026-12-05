@@ -69,6 +69,8 @@ export const git = (cwd, ...args) =>
     { cwd, timeout: 600000 },
   );
 export function publicError(error) {
+  if (error.kind === 'exit' && /refusing to allow.*workflow|workflow[s]? (?:scope|permission)/i.test(error.stderr || ''))
+    return 'Sign in to GitHub again and allow workflow access so the installer can publish this app’s deployment files. Then retry.';
   if (error.kind === 'spawn')
     return 'A required command could not start. Check that Git and GitHub CLI are installed.';
   if (error.kind === 'exit')

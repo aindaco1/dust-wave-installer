@@ -183,7 +183,7 @@ async function build(stage, s) {
   }
   await npm(stage, ['ci', '--no-audit', '--no-fund']);
   if (s.product === 'scheduler') {
-    await run('bundle', ['install'], {
+    await run('ruby', ['-S', 'bundle', 'install'], {
       cwd: stage,
       env: { BUNDLE_PATH: join(stage, 'vendor/bundle') },
     });

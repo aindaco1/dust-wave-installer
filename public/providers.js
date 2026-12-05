@@ -208,7 +208,7 @@ export function providerSetup(settings) {
   const definitions = [
     {
       title: 'GitHub connection',
-      text: 'Check which local GitHub CLI account the installer can use.',
+      text: 'Check which GitHub account will own the repository. GitHub asks for workflow access so the installer can publish the app’s deployment files.',
       links: [link('GitHub sign-in help', providerUrls.github)],
       actions: [
         {

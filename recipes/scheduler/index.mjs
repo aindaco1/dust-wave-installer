@@ -62,10 +62,15 @@ async function materialize({ sourceDir, targetDir, settings }) {
   const ignore = await readFile(join(targetDir, '.gitignore'), 'utf8');
   // This source test's UTC instants describe a Mountain-time midnight boundary.
   const holidayTest = await readFile(join(sourceDir, 'worker/test/holidays.test.ts'), 'utf8');
+  const build = await readFile(join(sourceDir, 'scripts/build.mjs'), 'utf8');
+  // Ruby can load the Bundler executable on Windows as well as Unix.
+  const bundleCommand = 'execFileSync("bundle", ["exec", "jekyll", "build"]';
+  if (!build.includes(bundleCommand)) throw new Error('Review the Scheduler Jekyll build before packaging this release.');
   for (const [path, data] of Object.entries({
     'wrangler.jsonc': json(config), 'package.json': json(pkg), '_config.yml': jekyll,
     '.gitignore': ignore + '\nworker-configuration.d.ts\n',
     'worker/test/starter.test.ts': await template('starter-test.txt'),
+    'scripts/build.mjs': build.replace(bundleCommand, 'execFileSync("ruby", ["-S", "bundle", "exec", "jekyll", "build"]'),
     'worker/test/holidays.test.ts': holidayTest.replace('const settings = defaultSettings();', 'const settings = defaultSettings("Test schedule", "America/Denver");'),
     'vitest.config.ts': "import { defineConfig } from 'vitest/config';\nexport default defineConfig({ test: { include: ['worker/test/**/*.test.ts'] } });\n",
     'README.md': await template('README.md'),

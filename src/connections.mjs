@@ -214,6 +214,8 @@ export function connections(getOrigin) {
           'github.com',
           '--git-protocol',
           'https',
+          '--scopes',
+          'workflow',
           '--web',
         ],
         { stdio: ['ignore', 'pipe', 'pipe'], shell: false },
