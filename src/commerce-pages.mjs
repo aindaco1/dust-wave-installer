@@ -1,13 +1,11 @@
-import { createHash } from 'node:crypto';
+import { installationId } from './catalog.mjs';
 import { api } from './transport.mjs';
 import { run } from './runtime.mjs';
 
 export async function commercePages(s, connection, state) {
   const name = s.workerName + '-site';
   const base = connection.base + '/pages/projects';
-  const id = createHash('sha256')
-    .update(s.owner.toLowerCase() + '/' + s.repo.toLowerCase())
-    .digest('hex');
+  const id = installationId(s);
   const host = new URL(s.siteUrl).hostname,
     opts = { key: connection.key };
   if (

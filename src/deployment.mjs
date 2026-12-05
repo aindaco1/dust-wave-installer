@@ -1,6 +1,6 @@
-import { randomBytes, createHash, createPrivateKey } from 'node:crypto';
+import { randomBytes, createPrivateKey } from 'node:crypto';
 import { mkdtemp, rm, readFile, writeFile, access } from 'node:fs/promises';
-import { join, dirname } from 'node:path';
+import { join } from 'node:path';
 import { toolkitNpm as npm, wranglerCli } from './cloudflare-login.mjs';
 import { tmpdir } from 'node:os';
 import { api } from './transport.mjs';
@@ -9,10 +9,13 @@ import {
   installState,
   emailDomain,
   deployedRevision,
+  ownsWorker,
+  workerSettings,
 } from './providers.mjs';
-import { directory, git, jsonFile, run } from './runtime.mjs';
-import { recipeFor } from './catalog.mjs';
-import { render, tree, receiptPath, changedPaths, ghApi } from './projects.mjs';
+import { git, jsonFile, run } from './runtime.mjs';
+import { prepareSampleBucket, installSampleDownload } from './store-sample.mjs';
+import { installationId, recipeFor } from './catalog.mjs';
+import { render, tree, receiptPath, changedPaths } from './projects.mjs';
 
 const cleanSecret = (v, name) => {
   if (typeof v !== 'string' || !v.trim() || v.length > 16384)
@@ -32,14 +35,6 @@ const exists = (path) =>
     () => false,
   );
 
-async function readWorker(s, c) {
-  return (
-    await api(c.base + '/workers/scripts/' + s.workerName + '/settings', {
-      key: c.key,
-      allow: [404],
-    })
-  )?.result;
-}
 async function preflightHostname(s, c, accountId) {
   const host = new URL(s.workerUrl).hostname;
   if (host.endsWith('.workers.dev')) {
@@ -98,9 +93,9 @@ async function database(c, s, state) {
     key: c.key,
   });
   let row = list.result.find((r) => r.name === name);
-  if (row && row.uuid !== state.data.db && !state.data.creatingDb)
+  if (row && row.uuid !== state.data.db)
     throw new Error(
-      'A different installation already uses that database name.',
+      'A database with this name already exists and its ID has not been recorded for this installation. Review it in Cloudflare before binding it.',
     );
   if (!row) {
     if (state.data.db)
@@ -229,16 +224,9 @@ export async function deploy(i, s, dir, conn) {
       'Select the Cloudflare account originally used for this installation.',
     );
   await preflightHostname(s, c, i.accountId);
-  const id = createHash('sha256')
-    .update(s.owner.toLowerCase() + '/' + s.repo.toLowerCase())
-    .digest('hex');
-  const live = await readWorker(s, c);
-  if (
-    live &&
-    !live.bindings?.some(
-      (b) => b.name === 'DUST_WAVE_INSTALL_ID' && b.text === id,
-    )
-  )
+  const id = installationId(s);
+  const live = await workerSettings(s, c);
+  if (live && !ownsWorker(s, live))
     throw new Error(
       'Another Worker already uses this name. Choose a new Worker name.',
     );
@@ -372,6 +360,17 @@ export async function deploy(i, s, dir, conn) {
     const config = await build(stage, s),
       cli = await wranglerCli();
     const spec = JSON.parse(await readFile(config, 'utf8'));
+    if (s.product === 'store') {
+      const bucket = await prepareSampleBucket(c, s, state);
+      if (
+        !spec.r2_buckets?.some(
+          (b) => b.binding === 'STORE_DOWNLOADS' && b.bucket_name === bucket,
+        )
+      )
+        throw new Error(
+          'The prepared Store configuration uses a different downloads bucket.',
+        );
+    }
     spec.vars = { ...spec.vars, DUST_WAVE_INSTALL_ID: id };
     spec.account_id = i.accountId;
     await writeFile(config, JSON.stringify(spec, null, 2));
@@ -431,12 +430,7 @@ export async function deploy(i, s, dir, conn) {
       [cli, 'deploy', '--config', config, '--secrets-file', file],
       { cwd: stage, env, timeout: 600000 },
     );
-    const check = await readWorker(s, c);
-    if (
-      !check?.bindings?.some(
-        (b) => b.name === 'DUST_WAVE_INSTALL_ID' && b.text === id,
-      )
-    )
+    if (!ownsWorker(s, await workerSettings(s, c)))
       throw new Error(
         'Upload finished, but the Worker ownership check is pending. Check Cloudflare before retrying.',
       );
@@ -445,12 +439,15 @@ export async function deploy(i, s, dir, conn) {
     await state.save(state.data);
     stagedSenders.delete(senderSession);
     await conn.forget(s);
+    const sample = await installSampleDownload(c, s, state, stage);
     return {
       message:
-        'Worker deployment verified in Cloudflare. Open the app and complete its owner-side checks.',
+        'Worker deployment verified in Cloudflare. ' +
+        (sample?.message || 'Open the app and complete its owner-side checks.'),
       links: [
         { label: 'Open site', url: s.siteUrl },
         { label: 'Open admin', url: s.siteUrl + '/admin/' },
+        ...(sample?.links || []),
       ],
     };
   } finally {

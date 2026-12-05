@@ -448,14 +448,15 @@ export async function withUpdate(
         };
       mergedConfig = merged.value;
     }
-    const changes = changedPaths(expected, updated).filter(
-      (p) => p === receiptPath || !(old.content(p) && latest.content(p)),
+    const allChanges = changedPaths(expected, updated);
+    const conflicts = allChanges.filter(
+      (path) =>
+        path !== receiptPath &&
+        old.content(path) !== latest.content(path) &&
+        installed.has(path),
     );
-    const conflicts = changes.filter(
-      (p) =>
-        p !== receiptPath &&
-        (old.content(p) || latest.content(p)) &&
-        installed.get(p)?.hash !== expected.get(p)?.hash,
+    const changes = allChanges.filter(
+      (path) => path === receiptPath || !latest.content(path),
     );
     if (conflicts.length)
       return {

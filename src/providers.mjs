@@ -1,4 +1,5 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
+import { installationId } from './catalog.mjs';
 import { api } from './transport.mjs';
 import { commercePages } from './commerce-pages.mjs';
 import {
@@ -97,7 +98,7 @@ export async function emailDomain(input, { key, action = input.action } = {}) {
   };
 }
 async function dns(input, s, oauthKey) {
-  const { base, key } = cfConnection(input);
+  const { key } = cfConnection(input);
   const domain = domainName(input.domain);
   const info = await emailDomain(input, {
     key: oauthKey || input.resendKey,
@@ -161,6 +162,20 @@ async function dns(input, s, oauthKey) {
     action: 'email-verify',
   });
 }
+export async function workerSettings(s, c) {
+  const row = await api(
+    c.base + '/workers/scripts/' + s.workerName + '/settings',
+    { key: c.key, allow: [404] },
+  );
+  return row?.result;
+}
+
+export function ownsWorker(s, settings) {
+  return settings?.bindings?.some(
+    (b) => b.name === 'DUST_WAVE_INSTALL_ID' && b.text === installationId(s),
+  );
+}
+
 export async function deployedRevision(connection, name) {
   const row = await api(
     connection.base +
@@ -247,6 +262,14 @@ async function webhook(input, s) {
     state.data.account !== input.accountId
   )
     throw new Error('Deploy and verify this installation’s Worker first.');
+  if (
+    !ownsWorker(s, await workerSettings(s, c)) ||
+    !state.data.deployed ||
+    state.data.deployed !== (await deployedRevision(c, s.workerName))
+  )
+    throw new Error(
+      'The Worker changed since setup. Review its deployment and signing secret in Cloudflare before configuring this endpoint.',
+    );
   const configUrl = s.workerUrl + '/webhooks/stripe';
   const events =
     s.product === 'pool'
@@ -389,9 +412,10 @@ export async function provider(
         throw new Error(
           'Finish this Worker deployment before enabling future deployments.',
         );
-      await api(c.base + '/workers/scripts/' + s.workerName + '/settings', {
-        key: c.key,
-      });
+      if (!ownsWorker(s, await workerSettings(s, c)))
+        throw new Error(
+          'Verify this Worker belongs to the installation before enabling its publishing workflow.',
+        );
       await ghSecret(slug, 'CLOUDFLARE_API_TOKEN', c.key);
       await run('gh', [
         'variable',

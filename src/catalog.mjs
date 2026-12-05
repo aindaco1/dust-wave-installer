@@ -1,3 +1,11 @@
+import { createHash } from 'node:crypto';
+
+export function installationId(s) {
+  return createHash('sha256')
+    .update(s.owner.toLowerCase() + '/' + s.repo.toLowerCase())
+    .digest('hex');
+}
+
 export const descriptions = {
   portfolio:
     'Publish projects, galleries and writing on your own artist website.',

@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { installServerDrain } from '@dustwave/node-core/server-drain';
 import { readJsonObject } from '@dustwave/worker-core/request-validation';
-import { descriptions, recipeFor, plan, destination } from './catalog.mjs';
+import { descriptions, recipeFor, plan } from './catalog.mjs';
 import { install, installations, publish, withUpdate } from './projects.mjs';
 import { connections, openBrowser } from './connections.mjs';
 import { provider } from './providers.mjs';
