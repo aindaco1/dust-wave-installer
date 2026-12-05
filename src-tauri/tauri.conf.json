@@ -1,0 +1,24 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Dust Wave Installer",
+  "version": "0.3.0",
+  "identifier": "xyz.dustwave.installer",
+  "build": { "frontendDist": "startup" },
+  "app": {
+    "windows": [],
+    "security": {
+      "capabilities": [],
+      "csp": "default-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "category": "Productivity",
+    "shortDescription": "Set up independent Dust Wave sites.",
+    "resources": { "staging/runtime/": "runtime/" },
+    "externalBin": ["staging/bin/dwi-node", "staging/bin/gh"],
+    "macOS": { "minimumSystemVersion": "13.5" },
+    "windows": { "nsis": { "installMode": "currentUser" } }
+  }
+}

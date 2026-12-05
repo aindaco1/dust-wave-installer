@@ -29,6 +29,12 @@ const cleanSecret = (v, name) => {
   return v.trim();
 };
 const stagedSenders = new Map();
+function senderSessionId(s, account, domain) {
+  return [installationId(s), account, s.workerName, domain].join('/');
+}
+export function clearPreparedSender(s, account, domain) {
+  stagedSenders.delete(senderSessionId(s, account, domain));
+}
 const nonce = () => randomBytes(32).toString('hex');
 const exists = (path) =>
   access(path).then(
@@ -145,30 +151,9 @@ async function build(stage, s) {
   }
   return join(stage, 'worker/wrangler.jsonc');
 }
-export async function deploy(i, s, dir, conn) {
-  const c = cfConnection(i),
-    rc = await recipeFor(s.product),
-    state = await installState(s);
-  const head = await proveFresh(s, dir);
-  const baseline = await mkdtemp(join(tmpdir(), 'dw-initial-'));
-  try {
-    const receipt = await jsonFile(join(dir, receiptPath));
-    const regenerated = await render(
-      rc,
-      { ...s, ...receipt.settings },
-      baseline,
-    );
-    if (
-      regenerated.baseline !== receipt.baseline ||
-      changedPaths(await tree(dir), await tree(baseline)).length
-    ) {
-      throw new Error(
-        'Your repository has changed since initial setup. Use its deployment workflow to preserve those edits.',
-      );
-    }
-  } finally {
-    await rm(baseline, { recursive: true, force: true });
-  }
+export async function prepareNativeDeployment(i, s, conn) {
+  const c = cfConnection(i);
+  const state = await installState(s);
   if (state.data.account && state.data.account !== i.accountId)
     throw new Error(
       'Select the Cloudflare account originally used for this installation.',
@@ -214,7 +199,7 @@ export async function deploy(i, s, dir, conn) {
       i.resendKey,
       'the sending-only Resend key',
     );
-  const senderSession = [id, i.accountId, s.workerName, domain].join('/');
+  const senderSession = senderSessionId(s, i.accountId, domain);
   let domainId;
   if (createSender) {
     if (!setupKey)
@@ -315,6 +300,48 @@ export async function deploy(i, s, dir, conn) {
   await state.save(state.data);
   if (s.product === 'portfolio')
     settings.databaseId = await database(c, s, state);
+  const bucket = s.product === 'store' ? await prepareSampleBucket(c, s, state) : null;
+  return {
+    c, state, settings, secrets, domain, id, bucket,
+    clear: () => stagedSenders.delete(senderSession),
+    async materializeSecrets() {
+      if (createSender && stagedSenders.has(senderSession)) {
+        secrets.RESEND_API_KEY = stagedSenders.get(senderSession);
+      } else if (createSender) {
+        const row = await createSendingKey(s.workerName, domainId, setupKey);
+        secrets.RESEND_API_KEY = cleanSecret(row.token, 'the new Resend sending key');
+        stagedSenders.set(senderSession, secrets.RESEND_API_KEY);
+        state.data.senderKeyId = row.id;
+        await state.save(state.data);
+      }
+      return secrets;
+    },
+  };
+}
+export async function deploy(i, s, dir, conn) {
+  const rc = await recipeFor(s.product);
+  const head = await proveFresh(s, dir);
+  const baseline = await mkdtemp(join(tmpdir(), 'dw-initial-'));
+  try {
+    const receipt = await jsonFile(join(dir, receiptPath));
+    const regenerated = await render(
+      rc,
+      { ...s, ...receipt.settings },
+      baseline,
+    );
+    if (
+      regenerated.baseline !== receipt.baseline ||
+      changedPaths(await tree(dir), await tree(baseline)).length
+    ) {
+      throw new Error(
+        'Your repository has changed since initial setup. Use its deployment workflow to preserve those edits.',
+      );
+    }
+  } finally {
+    await rm(baseline, { recursive: true, force: true });
+  }
+  const plan = await prepareNativeDeployment(i, s, conn);
+  const { c, state, settings, secrets, domain, id } = plan;
   const stage = await mkdtemp(join(tmpdir(), 'dw-deploy-'));
   const secure = await mkdtemp(join(tmpdir(), 'dw-secrets-'));
   try {
@@ -325,7 +352,7 @@ export async function deploy(i, s, dir, conn) {
       cli = await wranglerCli();
     const spec = JSON.parse(await readFile(config, 'utf8'));
     if (s.product === 'store') {
-      const bucket = await prepareSampleBucket(c, s, state);
+      const bucket = plan.bucket;
       if (
         !spec.r2_buckets?.some(
           (b) => b.binding === 'STORE_DOWNLOADS' && b.bucket_name === bucket,
@@ -359,18 +386,7 @@ export async function deploy(i, s, dir, conn) {
         ],
         { cwd: stage, env },
       );
-    if (createSender && stagedSenders.has(senderSession))
-      secrets.RESEND_API_KEY = stagedSenders.get(senderSession);
-    else if (createSender) {
-      const row = await createSendingKey(s.workerName, domainId, setupKey);
-      secrets.RESEND_API_KEY = cleanSecret(
-        row.token,
-        'the new Resend sending key',
-      );
-      stagedSenders.set(senderSession, secrets.RESEND_API_KEY);
-      state.data.senderKeyId = row.id;
-      await state.save(state.data);
-    }
+    await plan.materializeSecrets();
     const file = join(secure, 'secrets.json');
     await writeFile(file, JSON.stringify(secrets), { mode: 0o600 });
     await run(
@@ -386,7 +402,7 @@ export async function deploy(i, s, dir, conn) {
     state.data.worker = s.workerName;
     state.data.deployed = await deployedRevision(c, s.workerName);
     await state.save(state.data);
-    stagedSenders.delete(senderSession);
+    plan.clear();
     await conn.forget(s);
     const sample = await installSampleDownload(c, s, state, stage);
     return {

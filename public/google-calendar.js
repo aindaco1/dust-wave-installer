@@ -11,8 +11,12 @@ const result = () => el('p', { class: 'result', role: 'status', tabindex: '-1' }
 const row = (...nodes) => el('div', { class: 'stack spaced' }, ...nodes);
 const title = (text) => el('h3', { class: 'spaced' }, text);
 
-export function googleCalendarPanel(settings, { copyValue, setCredentials, hosted = false }) {
+export function googleCalendarPanel(
+  settings,
+  { copyValue, setCredentials, hosted = false, native = false },
+) {
   const callback = googleCallback(settings.siteUrl);
+  const deploySection = native ? 'Deploy your app' : 'Deploy to Cloudflare';
   const project = el('input', {
     id: 'google-project',
     type: 'text',
@@ -52,7 +56,9 @@ export function googleCalendarPanel(settings, { copyValue, setCredentials, hoste
       setCredentials({ googleClientId: '', googleClientSecret: '' });
       importedProject = '';
       imported.textContent =
-        'Project changed. Import its client file or enter its credentials in Deploy to Cloudflare.';
+        'Project changed. Import its client file or enter its credentials in ' +
+        deploySection +
+        '.';
     }
     service.textContent = '';
     const list = projects.querySelector('select');
@@ -161,7 +167,9 @@ export function googleCalendarPanel(settings, { copyValue, setCredentials, hoste
         setCredentials({ googleClientId, googleClientSecret });
         importedProject = projectId;
         imported.textContent =
-          'The project and redirect URI match. The ID and secret are filled in under Deploy to Cloudflare.';
+          'The project and redirect URI match. The ID and secret are filled in under ' +
+          deploySection +
+          '.';
       },
     });
   }
@@ -255,7 +263,9 @@ export function googleCalendarPanel(settings, { copyValue, setCredentials, hoste
     el(
       'p',
       { id: 'google-file-help', class: 'hint' },
-      'The file is read on this computer. Only the ID and secret go to your Worker when you deploy. You may also type them into the deployment form.',
+      native
+        ? 'The file stays on this computer. The installer includes the ID and secret in your deployment to configure the Worker. You can also enter them in the deployment form.'
+        : 'The file is read on this computer. Only the ID and secret go to your Worker when you deploy. You may also type them into the deployment form.',
     ),
     row(button('Use OAuth client file', importClient, true)),
     imported,
@@ -270,7 +280,7 @@ export function googleCalendarPanel(settings, { copyValue, setCredentials, hoste
       {},
       'Select the calendars that should block bookings and save. Choose Verify connections. Resolve any issues until Scheduler shows Ready to book, then enable bookings when you want to accept guests.',
     ),
-    safeLink('Open Scheduler admin', new URL('/admin/', settings.siteUrl).href),
+    native ? null : safeLink('Open Scheduler admin', new URL('/admin/', settings.siteUrl).href),
     safeLink(
       'Google’s personal mode setup guide',
       'https://support.google.com/cloud/answer/15544987',

@@ -67,6 +67,14 @@ export function commerceRecipe({id, name, version, commit, files, defaults}) {
         || (id === 'store' && file === 'starter-assets/drawing-exercise.txt')
         || /^assets\/(?:images|audio|videos)\/(?:products|campaigns|uploads|add-ons|campaign-add-ons|defaults)\/[a-zA-Z0-9_./-]+\.(?:png|webp|jpe?g|gif|avif|mp3|wav|m4a|ogg|flac|mp4|m4v|mov|webm)$/i.test(file);
     },
+    configuration(settings) {
+      const site = siteConfig(recipe, settings, defaults);
+      site.starter_sample = true;
+      return {
+        '_config.yml': yaml(site),
+        'worker/wrangler.jsonc': JSON.stringify(workerConfig(recipe, settings), null, 2) + '\n',
+      };
+    },
     async materialize({sourceDir,targetDir,settings}) {
       const copy = files.filter(file => binary.test(file) || ['.gitmodules','LICENSE','Gemfile.lock','worker/package-lock.json'].includes(file));
       await copyFiles(sourceDir,targetDir,copy);
@@ -85,10 +93,9 @@ export function commerceRecipe({id, name, version, commit, files, defaults}) {
           await writeFile(targetDir,file, file === '.gitignore' ? source + '\nworker/wrangler.deploy.json\nworker/src/generated/\n' : source);
         }
       }
-      const site = siteConfig(recipe,settings,defaults);
-      site.starter_sample = true;
-      await writeFile(targetDir,'_config.yml',yaml(site));
-      await writeFile(targetDir,'worker/wrangler.jsonc',JSON.stringify(workerConfig(recipe,settings),null,2) + '\n');
+      for (const [file, value] of Object.entries(recipe.configuration(settings))) {
+        await writeFile(targetDir, file, value);
+      }
       const worker = JSON.parse(await readFile(path.join(sourceDir,'worker/package.json'),'utf8'));
       worker.scripts = { dev:'wrangler dev --config wrangler.deploy.json', deploy:'wrangler deploy --config wrangler.deploy.json', check:'wrangler deploy --config wrangler.deploy.json --dry-run' };
       await writeFile(targetDir,'worker/package.json',JSON.stringify(worker,null,2) + '\n');

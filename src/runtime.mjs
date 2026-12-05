@@ -27,12 +27,16 @@ export async function directory(dir) {
   await mkdir(dir, { recursive: true, mode: 0o700 });
   return dir;
 }
+function requireGithubSession() {
+  if (process.env.DUST_WAVE_NATIVE && !process.env.GH_TOKEN) throw Error('Connect your GitHub account in Dust Wave Installer.');
+}
 export async function run(
   command,
   args,
   { cwd, env, limit = 8 * 1024 * 1024, timeout = 300000 } = {},
 ) {
-  const result = await runCapturedProcess(command, args, {
+  if (command === 'gh') requireGithubSession();
+  const result = await runCapturedProcess(command === 'gh' ? process.env.DUST_WAVE_GH || 'gh' : command, args, {
     cwd,
     env: {
       ...process.env,
@@ -68,9 +72,10 @@ export const git = (cwd, ...args) =>
     ],
     { cwd, timeout: 600000 },
   );
-export function publicError(error, { hosted = false } = {}) {
+export function publicError(error, { hosted = false, native = false } = {}) {
   if (error.kind === 'exit' && /refusing to allow.*workflow|workflow[s]? (?:scope|permission)/i.test(error.stderr || ''))
     return 'Sign in to GitHub again and allow workflow access so the installer can publish this app’s deployment files. Then retry.';
+  if (native && error.kind === 'spawn') return 'An installer component could not start. Reopen Dust Wave Installer and retry.';
   if (error.kind === 'spawn')
     return hosted
       ? 'A setup tool could not start in your GitHub workspace. Restart the Codespace and reopen the installer.'
@@ -91,8 +96,9 @@ export function publicError(error, { hosted = false } = {}) {
 }
 
 // gh reads secret values from stdin. Command-line arguments and diagnostics contain only the name.
-export async function ghSecret(ownerRepo, name, value) {
-  await runManagedCommand('gh', ['secret', 'set', name, '--repo', ownerRepo], {
+export async function ghSecret(ownerRepo, name, value, environment) {
+  requireGithubSession();
+  await runManagedCommand(process.env.DUST_WAVE_GH || 'gh', ['secret', 'set', name, '--repo', ownerRepo, ...(environment ? ['--env', environment] : [])], {
     input: value,
     stdio: ['pipe', 'ignore', 'ignore'],
     timeoutMs: 30000,

@@ -1,0 +1,235 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::{
+    env, fs,
+    io::{BufRead, BufReader, Read},
+    process::{Child, Command, Stdio},
+    sync::{mpsc, Mutex},
+    thread,
+    time::{Duration, Instant},
+};
+use tauri::{webview::NewWindowResponse, Manager, Url, WebviewUrl, WebviewWindowBuilder};
+
+struct Service(Mutex<Option<Child>>);
+
+fn stop(mut child: Child) {
+    drop(child.stdin.take());
+    let until = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < until {
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            return;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn launch_url(line: &str) -> Option<Url> {
+    let url = Url::parse(line.trim_end()).ok()?;
+    let token = url.fragment()?.strip_prefix("token=")?;
+    (url.scheme() == "http"
+        && url.host_str() == Some("127.0.0.1")
+        && url.port().is_some_and(|p| p > 0)
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.path() == "/"
+        && url.query().is_none()
+        && token.len() == 43
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
+    .then_some(url)
+}
+
+fn start(app: &tauri::App) -> Result<(Child, Url), Box<dyn std::error::Error>> {
+    let runtime = app.path().resource_dir()?.join("runtime");
+    let bin = if cfg!(target_os = "linux") {
+        runtime.join("bin")
+    } else {
+        env::current_exe()?
+            .parent()
+            .ok_or("No executable directory")?
+            .to_owned()
+    };
+    let sidecar = |name: &str| bin.join(format!("{}{}", name, env::consts::EXE_SUFFIX));
+    let gh = sidecar("gh");
+    let data = app.path().app_local_data_dir()?.join("installations");
+    let config = data.join(".github-cli");
+    fs::create_dir_all(&config)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for dir in [&data, &config] {
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    let mut cmd = Command::new(sidecar("dwi-node"));
+    cmd.arg(runtime.join("src/native-launch.mjs"))
+        .current_dir(&runtime)
+        .env("DUST_WAVE_INSTALLER_HOME", data)
+        .env("GH_CONFIG_DIR", config)
+        .env("DUST_WAVE_GH", gh)
+        .env("GH_BROWSER", "true")
+        .env("PATH", &bin)
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_NO_UPDATE_NOTIFIER", "1")
+        .env("GH_NO_EXTENSION_UPDATE_NOTIFIER", "1")
+        .env("GH_TELEMETRY", "false")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    for name in [
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_ENTERPRISE_TOKEN",
+        "GITHUB_ENTERPRISE_TOKEN",
+        "GH_HOST",
+        "NODE_OPTIONS",
+        "NODE_PATH",
+        "NODE_EXTRA_CA_CERTS",
+    ] {
+        cmd.env_remove(name);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let mut child = cmd.spawn()?;
+    let stdout = child.stdout.take().ok_or("No server output")?;
+    let (send, receive) = mpsc::channel();
+    thread::spawn(move || {
+        let mut line = String::new();
+        let read = BufReader::new(stdout).take(512).read_line(&mut line);
+        let _ = send.send(read.ok().and_then(|_| launch_url(&line)));
+    });
+    if let Ok(Some(url)) = receive.recv_timeout(Duration::from_secs(15)) {
+        return Ok((child, url));
+    }
+    stop(child);
+    Err("Could not start the installer service".into())
+}
+
+fn approval_path(url: &Url, origin: &url::Origin) -> bool {
+    let nonce = url.path().strip_prefix("/connect/github/").unwrap_or("");
+    url.origin() == *origin
+        && nonce.len() == 43
+        && nonce
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        && url.query().is_none()
+        && url.fragment().is_none()
+}
+
+fn external_link(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.host().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+}
+
+fn launch_window(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let started = start(app);
+    let url = match started {
+        Ok((child, url)) => {
+            app.manage(Service(Mutex::new(Some(child))));
+            WebviewUrl::External(url)
+        }
+        Err(_) => WebviewUrl::App("index.html".into()),
+    };
+    let origin = match &url {
+        WebviewUrl::External(url) => Some(url.origin()),
+        _ => None,
+    };
+    let popup_origin = origin.clone();
+    WebviewWindowBuilder::new(app, "installer", url)
+        .title("Dust Wave Installer")
+        .incognito(true)
+        .inner_size(1100.0, 800.0)
+        .min_inner_size(580.0, 480.0)
+        .on_navigation(move |url| {
+            if let Some(ref expected) = origin {
+                if approval_path(url, expected) {
+                    let _ = open::that_detached(url.as_str());
+                    return false;
+                }
+                if url.origin() == *expected {
+                    return true;
+                }
+                if external_link(url) {
+                    let _ = open::that_detached(url.as_str());
+                }
+                false
+            } else {
+                matches!(url.scheme(), "tauri" | "http" | "https")
+                    && url
+                        .host_str()
+                        .is_some_and(|s| s == "localhost" || s == "tauri.localhost")
+            }
+        })
+        .on_new_window(move |url, _| {
+            if external_link(&url)
+                || popup_origin
+                    .as_ref()
+                    .is_some_and(|o| approval_path(&url, o))
+            {
+                let _ = open::that_detached(url.as_str());
+            }
+            NewWindowResponse::Deny
+        })
+        .build()?;
+    Ok(())
+}
+
+fn main() {
+    tauri::Builder::default()
+        .setup(launch_window)
+        .build(tauri::generate_context!())
+        .expect("Unable to open Dust Wave Installer")
+        .run(|app, event| {
+            if let tauri::RunEvent::WindowEvent {
+                event: tauri::WindowEvent::Destroyed,
+                ..
+            } = event
+            {
+                app.exit(0);
+            }
+            if let tauri::RunEvent::Exit = event {
+                if let Some(state) = app.try_state::<Service>() {
+                    if let Some(child) = state.0.lock().unwrap().take() {
+                        stop(child);
+                    }
+                }
+            }
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_launched_loopback_service_can_host_the_view() {
+        let nonce = "a".repeat(43);
+        let base = "http://127.0.0.1:4151";
+        let url = launch_url(&format!("{base}/#token={nonce}")).unwrap();
+        for text in [
+            "https://example.org/",
+            "http://localhost:4151/",
+            "http://a@127.0.0.1:4151/",
+            "http://127.0.0.1:4151/not-home",
+        ] {
+            assert!(launch_url(&format!("{text}#token={nonce}")).is_none());
+        }
+        assert!(launch_url(&format!("{base}/#token=short")).is_none());
+        let approval = Url::parse(&format!("{base}/connect/github/{nonce}")).unwrap();
+        assert!(approval_path(&approval, &url.origin()));
+        assert!(!approval_path(&url, &url.origin()));
+        assert!(!external_link(&approval));
+        assert!(external_link(
+            &Url::parse("https://github.com/login/device").unwrap()
+        ));
+        assert!(!external_link(&Url::parse("file:///system").unwrap()));
+    }
+}

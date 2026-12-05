@@ -1,10 +1,11 @@
 import { api, button, el, field, help, isBusy, links, readForm, safeLink, task } from './ui.js';
-import { providerSetup } from './providers.js';
+import { providerSetup, recordList } from './providers.js';
 import {
   cloudflareGuide,
   computerCheck,
   detectedTimezone,
   githubGuide,
+  nativeGithubAccess,
   timezoneField,
 } from './onboarding.js';
 
@@ -12,7 +13,8 @@ const view = document.querySelector('#view');
 const notice = document.querySelector('#notice');
 const navInstall = document.querySelector('#nav-install');
 const navUpdate = document.querySelector('#nav-update');
-let hosted = false;
+let guided = false;
+let native = false;
 let hostedIntent = null;
 let identityRequest = null;
 const browserInstaller = 'https://codespaces.new/aindaco1/dust-wave-installer?quickstart=1';
@@ -137,7 +139,7 @@ function choose(focus = true) {
       'Install an independent copy in your own accounts. You can return here to add another app or check for updates.',
     ),
   );
-  if (!hosted)
+  if (!guided)
     view.append(
       el(
         'section',
@@ -213,7 +215,7 @@ function choose(focus = true) {
     );
   const resumable = [...installs];
   if (
-    hosted &&
+    guided &&
     hostedIntent?.settings &&
     !resumable.some((row) => row.requestId === hostedIntent.requestId)
   ) {
@@ -237,7 +239,8 @@ function choose(focus = true) {
           ),
           button(
             'Continue setup',
-            () => (hosted && !row.published ? review(p, data, {}, row) : handoff(p, data, row)),
+            () =>
+              guided && !row.published ? review(p, data, {}, row) : handoff(p, data, row, true),
             true,
           ),
         ),
@@ -248,7 +251,7 @@ function choose(focus = true) {
         el(
           'section',
           { class: 'resume-section' },
-          el('h2', {}, hosted ? 'Your installations' : 'Prepared on this computer'),
+          el('h2', {}, guided ? 'Your installations' : 'Prepared on this computer'),
           list,
         ),
       );
@@ -380,7 +383,7 @@ function configure(p) {
   clear();
   const intro = head(
     'Set up ' + p.name,
-    hosted
+    guided
       ? 'Name your site and connect your accounts. You’ll review its address before creating it on GitHub.'
       : 'Choose the name and destinations for your copy. You’ll review these details before the installer creates the local repository.',
     true,
@@ -439,8 +442,8 @@ function configure(p) {
     );
   const form = el('form', {
     autocomplete: 'off',
-    novalidate: hosted,
-    class: hosted ? 'hosted-form' : null,
+    novalidate: guided,
+    class: guided ? 'hosted-form' : null,
   });
   function read() {
     const values = { product: p.id };
@@ -457,7 +460,7 @@ function configure(p) {
   const apply = (values, manual = true) => {
     for (const [key, value] of Object.entries(values)) {
       form.elements[key].value = value;
-      if (manual && (key === 'repo' || (hosted && ['owner', 'siteUrl', 'workerUrl'].includes(key))))
+      if (manual && (key === 'repo' || (guided && ['owner', 'siteUrl', 'workerUrl'].includes(key))))
         customNames.add(key);
     }
     save();
@@ -466,8 +469,9 @@ function configure(p) {
   };
   const settingsForGuide = () => (form.isConnected ? read() : draft);
   const guideOptions = {
-    hosted,
-    identity: hosted ? githubIdentity : null,
+    hosted: guided,
+    native,
+    identity: guided ? githubIdentity : null,
     edited: (key) => customNames.has(key),
     useSuggestion: (key) => {
       customNames.delete(key);
@@ -496,13 +500,13 @@ function configure(p) {
       el(
         'button',
         { type: 'submit', class: 'button' },
-        hosted ? 'Review site' : 'Review installation',
+        guided ? 'Review site' : 'Review installation',
       ),
     ),
   );
   form.addEventListener('input', (event) => {
     const key = event.target.name;
-    if (hosted && ['siteUrl', 'workerUrl', 'owner', 'adminEmail'].includes(key))
+    if (guided && ['siteUrl', 'workerUrl', 'owner', 'adminEmail'].includes(key))
       customNames.add(key);
     if (key === 'repo' || key === 'workerName') {
       if (event.target.value) customNames.add(key);
@@ -521,7 +525,7 @@ function configure(p) {
   });
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (hosted) {
+    if (guided) {
       for (const key of ['name', 'adminEmail']) {
         if (!form.elements[key].reportValidity()) return;
       }
@@ -531,7 +535,7 @@ function configure(p) {
       target: notice,
       progress: 'Checking your settings and addresses…',
       run: async () => {
-        if (hosted) apply(await hostedDestinations(read(), gh, cf), false);
+        if (guided) apply(await hostedDestinations(read(), gh, cf), false);
         const settings = read();
         const data = await api('POST', 'plan', settings);
         review(p, settings, data);
@@ -559,12 +563,17 @@ function configure(p) {
     back('All apps', () => choose()),
     stages(1),
     intro,
-    hosted ? form : el('div', { class: 'book configure' }, side, form),
+    guided ? form : el('div', { class: 'book configure' }, side, form),
   );
   focusTitle();
-  if (hosted) gh.discover();
+  if (guided) gh.discover();
 }
 function githubAccountActions(settings = {}) {
+  if (native) {
+    const access = nativeGithubAccess();
+    queueMicrotask(access.check);
+    return access.element;
+  }
   const connectMsg = el('p', {
     class: 'result',
     role: 'status',
@@ -605,15 +614,16 @@ function githubAccountActions(settings = {}) {
 function review(p, settings, plan, resume) {
   clear();
   const visibility = repositoryVisibility(settings);
-  if (hostedIntent?.visibility) visibility.select.value = hostedIntent.visibility;
+  if (!native && hostedIntent?.visibility) visibility.select.value = hostedIntent.visibility;
   if (resume) {
-    visibility.select.value = resume.visibility;
+    if (!native) visibility.select.value = resume.visibility;
     visibility.select.disabled = true;
   }
+  const chosenVisibility = () => (native ? 'public' : visibility.select.value);
   function install() {
     return task({
       target: notice,
-      progress: hosted
+      progress: guided
         ? 'Creating your repository on GitHub. Keep this tab open…'
         : 'Preparing your local repository. Leave the installer open while it copies and checks the release…',
       run: async () => {
@@ -622,15 +632,15 @@ function review(p, settings, plan, resume) {
           ...(discovery.accountId ? { onboardingAccountId: discovery.accountId } : {}),
         };
         let data;
-        if (hosted) {
-          const signature = JSON.stringify({ ...settings, visibility: visibility.select.value });
+        if (guided) {
+          const signature = JSON.stringify({ ...settings, visibility: chosenVisibility() });
           if (!resume && hostedIntent?.signature !== signature) {
             hostedIntent = {
               signature,
               settings,
               onboardingAccountId: discovery.accountId || undefined,
               requestId: crypto.randomUUID(),
-              visibility: visibility.select.value,
+              visibility: chosenVisibility(),
             };
             applyDraft();
           }
@@ -641,14 +651,14 @@ function review(p, settings, plan, resume) {
               ? resume.fromTab
                 ? {
                     ...resume.settings,
-                    visibility: resume.visibility,
+                    visibility: native ? 'public' : resume.visibility,
                     onboardingAccountId: resume.onboardingAccountId,
                     requestId: resume.requestId,
                   }
                 : { requestId: resume.requestId }
               : {
                   ...input,
-                  visibility: visibility.select.value,
+                  visibility: chosenVisibility(),
                   requestId: hostedIntent.requestId,
                 },
           );
@@ -668,15 +678,15 @@ function review(p, settings, plan, resume) {
     resume ? back('All apps', () => choose()) : back('Installation settings', () => configure(p)),
     stages(2),
     head(
-      hosted ? 'Review your site' : 'Review your installation',
-      hosted
+      guided ? 'Review your site' : 'Review your installation',
+      guided
         ? 'Create your app in your own GitHub account, then finish its services and open the admin page.'
         : 'The next step creates a local repository. You choose when to publish it to GitHub and connect services.',
       true,
     ),
     el(
       'div',
-      { class: hosted ? 'hosted-form' : 'book' },
+      { class: guided ? 'hosted-form' : 'book' },
       el(
         'div',
         {},
@@ -692,21 +702,25 @@ function review(p, settings, plan, resume) {
             ['Time zone', settings.timezone],
           ]),
         ),
-        hosted
-          ? panel('Repository visibility', visibility.element)
-          : plan.steps?.length
-            ? panel('Setup steps', renderSteps(plan.steps))
-            : null,
+        native
+          ? el('p', { class: 'hint' }, publicRepositoryNote(settings.product))
+          : guided
+            ? panel('Repository visibility', visibility.element)
+            : plan.steps?.length
+              ? panel('Setup steps', renderSteps(plan.steps))
+              : null,
         button(
-          hosted
+          guided
             ? resume
               ? 'Continue creating site'
-              : 'Create site'
+              : native
+                ? 'Create public repository'
+                : 'Create site'
             : 'Create local installation',
           install,
         ),
       ),
-      hosted
+      guided
         ? null
         : el(
             'aside',
@@ -723,12 +737,19 @@ function review(p, settings, plan, resume) {
   );
   focusTitle();
 }
-function repositoryVisibility(settings) {
+function publicRepositoryNote(product) {
   const repositoryContents = {
     pool: 'Saved campaign drafts, uploaded campaign media and campaign report recipients’ email addresses can be visible on GitHub before you publish.',
-    store: 'Draft products, uploaded catalog media and daily-report recipients’ email addresses can be visible on GitHub before you publish.',
+    store:
+      'Draft products, uploaded catalog media and daily-report recipients’ email addresses can be visible on GitHub before you publish.',
     portfolio: 'Saved drafts and uploaded media can be visible on GitHub before you publish.',
   };
+  return (
+    'Anyone can read files and their history in a public repository.' +
+    (repositoryContents[product] ? ' ' + repositoryContents[product] : '')
+  );
+}
+function repositoryVisibility(settings) {
   const visibility = el(
     'select',
     { id: 'publish-visibility', name: 'visibility', 'aria-describedby': 'visibility-hint' },
@@ -751,24 +772,131 @@ function repositoryVisibility(settings) {
         { id: 'visibility-hint', class: 'hint' },
         (settings.product !== 'scheduler'
           ? 'On GitHub Free, choose Public to publish with GitHub Pages. Private Pages requires an eligible GitHub plan. '
-          : '') +
-          'Anyone can read files and their history in a public repository.' +
-          (repositoryContents[settings.product] ? ' ' + repositoryContents[settings.product] : ''),
+          : '') + publicRepositoryNote(settings.product),
       ),
     ),
   };
 }
-function hostedHandoff(p, settings, data) {
+function nativeDeployment(p, settings, data) {
   const status = el('p', { class: 'receipt', role: 'status' });
-  const showStatus = (deployed) => {
-    status.textContent = deployed
+  const actions = el('div', { class: 'stack spaced' });
+  const runLinks = el('div');
+  const admin = safeLink(
+    'Open ' + p.name + ' admin',
+    new URL('/admin/', settings.siteUrl).href,
+    'button',
+  );
+  const publicSite = safeLink('Open public site', settings.siteUrl);
+  const review = button(
+    'Review deployment settings',
+    () => {
+      const step = view.querySelector('[data-provider="deploy"]');
+      if (step) {
+        step.open = true;
+        step.querySelector('summary').focus();
+      }
+    },
+    true,
+  );
+  const manualCheck = button('Check deployment status', () => check(true), true);
+  actions.append(admin, publicSite);
+  if (data.repositoryUrl) actions.append(safeLink('Open GitHub repository', data.repositoryUrl));
+  actions.append(manualCheck, review);
+  let timer;
+  let revision = 0;
+  let previousDetails;
+  function show(response = {}) {
+    revision++;
+    clearTimeout(timer);
+    const ready = response.status === 'ready' && response.deployed === true;
+    // Insert verified destinations only after both this deployment and its public site are ready.
+    const destination = ready && response.adminUrl ? safeLink('', response.adminUrl) : null;
+    admin.hidden = !destination || destination.origin !== new URL(settings.siteUrl).origin;
+    if (!admin.hidden) admin.href = destination.href;
+    else admin.removeAttribute('href');
+    publicSite.hidden = !ready;
+    if (ready) publicSite.href = new URL(settings.siteUrl).href;
+    else publicSite.removeAttribute('href');
+    review.hidden = response.status !== 'failed';
+    const detail =
+      (response.status && response.message) ||
+      (ready
+        ? 'Your site is ready. Open its admin page to finish setup.'
+        : 'Your repository is ready. Connect the services below and deploy your app to enable its admin page.');
+    if (status.textContent !== detail) status.textContent = detail;
+    const entries = (response.links || []).filter(({ url }) => {
+      const link = safeLink('', url);
+      return (
+        link &&
+        link.href !== data.repositoryUrl &&
+        ![settings.siteUrl, settings.workerUrl].includes(link.origin)
+      );
+    });
+    if (response.runUrl && !entries.some(({ url }) => url === response.runUrl))
+      entries.push({ label: 'View deployment on GitHub', url: response.runUrl });
+    const details = JSON.stringify([entries, response.records || []]);
+    if (details !== previousDetails) {
+      previousDetails = details;
+      runLinks.replaceChildren(links(entries));
+      const records = recordList(response.records);
+      if (records)
+        runLinks.append(
+          el(
+            'p',
+            { class: 'hint' },
+            'Add these records at the provider that manages your domain, then check deployment status again.',
+          ),
+          records,
+        );
+    }
+    if (['building', 'pages-pending'].includes(response.status)) scheduleCheck();
+  }
+  function scheduleCheck() {
+    timer = setTimeout(() => {
+      if (!status.isConnected) return;
+      if (isBusy()) scheduleCheck();
+      else check();
+    }, 15000);
+  }
+  async function check(manual = false) {
+    if (manualCheck.getAttribute('aria-disabled') === 'true') return;
+    const attempt = ++revision;
+    clearTimeout(timer);
+    manualCheck.setAttribute('aria-disabled', 'true');
+    if (manual) status.textContent = 'Checking the latest deployment…';
+    try {
+      const accountId = view
+        .querySelector('[data-provider="deploy"] input[name="accountId"]')
+        ?.value.trim();
+      const info = await api('POST', 'provider', {
+        ...settings,
+        action: 'deploy-status',
+        ...(accountId ? { accountId } : {}),
+      });
+      if (attempt === revision && status.isConnected) show(info);
+    } catch (error) {
+      if (attempt === revision && status.isConnected)
+        show({ status: 'unverified', message: error.message });
+    } finally {
+      manualCheck.removeAttribute('aria-disabled');
+    }
+  }
+  return { body: [status, actions, runLinks], show, check };
+}
+
+function hostedHandoff(p, settings, data, resumed) {
+  const adminUrl = new URL('/admin/', settings.siteUrl).href;
+  const receipt = el('p', { class: 'receipt', role: 'status' });
+  const desktop = native && nativeDeployment(p, settings, data);
+  function show(response) {
+    if (desktop) return desktop.show(response);
+    receipt.textContent = response.deployed
       ? p.id === 'scheduler'
         ? 'Your Worker is deployed. Open the admin page to finish setup.'
         : 'Your Worker is deployed. Check the GitHub Pages build before opening the public site and admin page.'
       : 'Your repository is ready. Complete the service steps below to deploy the site and enable its admin page.';
-  };
-  showStatus(data.deployed);
-  const adminUrl = new URL('/admin/', settings.siteUrl).href;
+  }
+  show(native && resumed ? {} : data);
   view.append(
     back('All apps', () => choose()),
     stages(3),
@@ -779,39 +907,60 @@ function hostedHandoff(p, settings, data) {
     ),
     panel(
       'Your site',
-      status,
-      el(
-        'div',
-        { class: 'stack spaced' },
-        safeLink('Open ' + p.name + ' admin', adminUrl, 'button'),
-        safeLink('Open public site', settings.siteUrl),
-        data.repositoryUrl ? safeLink('Open GitHub repository', data.repositoryUrl) : null,
-      ),
-      data.message ? el('p', { class: 'hint' }, data.message) : null,
-      data.links?.length
-        ? links(
-            data.links.filter(
-              (link) =>
-                link.url !== data.repositoryUrl &&
-                link.url !== adminUrl &&
-                link.url !== settings.siteUrl,
+      desktop
+        ? desktop.body
+        : [
+            receipt,
+            el(
+              'div',
+              { class: 'stack spaced' },
+              safeLink('Open ' + p.name + ' admin', adminUrl, 'button'),
+              safeLink('Open public site', settings.siteUrl),
+              data.repositoryUrl ? safeLink('Open GitHub repository', data.repositoryUrl) : null,
             ),
-          )
-        : null,
+            data.links?.length
+              ? links(
+                  data.links.filter(
+                    (link) =>
+                      link.url !== data.repositoryUrl &&
+                      link.url !== adminUrl &&
+                      link.url !== settings.siteUrl,
+                  ),
+                )
+              : null,
+          ],
+      data.message && !(native && data.status) ? el('p', { class: 'hint' }, data.message) : null,
     ),
+    native
+      ? el(
+          'p',
+          { class: 'hint' },
+          {
+            scheduler:
+              'Scheduler starts paused. In admin, replace the sample meeting, review your hours and activate the booking page.',
+            portfolio:
+              'Your gallery starts empty. Open admin to replace the fictional project, writing sample and bio before publishing.',
+            pool: 'The campaigns, rewards and media are sample content. Replace them in admin and test checkout before launch.',
+            store:
+              'The catalog and media are sample content. Replace them in admin, enter real inventory and test checkout before launch.',
+          }[p.id],
+        )
+      : null,
     providerSetup(settings, data.onboardingAccountId || '', {
       hosted: true,
-      onDeploy: () => showStatus(true),
+      native,
+      onDeploy: (response) => show(native ? response : { deployed: true }),
     }),
   );
   focusTitle();
+  if (native && (resumed || (data.deployed && !data.status))) desktop.check();
 }
-function handoff(p, settings, data) {
+function handoff(p, settings, data, resumed = false) {
   mode = 'install';
   updateNav();
   clear();
   current = { p, settings, data };
-  if (hosted) return hostedHandoff(p, settings, data);
+  if (guided) return hostedHandoff(p, settings, data, resumed);
   const result = el('div', {
     class: 'result',
     role: 'status',
@@ -1042,9 +1191,14 @@ try {
 }
 try {
   const catalog = await api('GET', 'catalog');
-  hosted = catalog.hosted === true;
-  if (hosted) githubIdentity();
-  products = Array.isArray(catalog.products) ? catalog.products : [];
+  native = catalog.native === true;
+  guided = native || catalog.hosted === true;
+  if (guided && !native) githubIdentity();
+  products = Array.isArray(catalog.products) ? [...catalog.products] : [];
+  if (native) {
+    const order = ['scheduler', 'store', 'pool', 'portfolio'];
+    products.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  }
   await loadInstalls();
   choose(false);
 } catch (error) {

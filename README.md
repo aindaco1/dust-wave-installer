@@ -1,24 +1,24 @@
 # Dust Wave Installer
 
-Set up Portfolio, Scheduler, Store or Pool in your own GitHub and Cloudflare accounts. Once your site is online, use its **admin dashboard** to manage it.
+Install Scheduler, Store, Pool or Portfolio in your own GitHub and Cloudflare accounts. Each installation has its own public repository and admin dashboard.
 
-**[Open Dust Wave Installer in your browser](https://codespaces.new/aindaco1/dust-wave-installer?quickstart=1)**
+**[Download Dust Wave Installer](https://github.com/aindaco1/dust-wave-installer-releases/releases/latest)**
 
 ## Set up a site
 
-1. Sign in to GitHub or [create an account](https://github.com/signup). For this private release, use an account with read access to the installer repository. Choose **Create codespace** or resume the one you used before. GitHub prepares the setup tools in a private online workspace.
-2. Open the installer link in the workspace’s **.local/OPEN-INSTALLER.md** start file. Choose an app, name the site, and approve the GitHub connection. The wizard uses your signed-in account, suggests a repository name and detects your time zone. Check the suggested admin email or enter the address you want to use.
-3. Connect Cloudflare. Choose from your domains or an available provider address, then review where the site will live. Most owners can leave the repository and Worker names as suggested. For sites on GitHub Pages, a public repository works on GitHub Free. Private Pages requires an eligible plan. Before choosing a public repository, review [what people can see on GitHub](#what-people-can-see-on-github).
-4. Confirm creation. The installer creates the repository on GitHub and shows its actual name and link. Complete the service steps for your app to deploy it. Open the **admin dashboard** and bookmark it. The repository’s About section also links to the dashboard. Use it for bookings, orders, campaigns or portfolio edits.
+1. Open the release’s **Assets** and choose the installer for your computer. On macOS, open the disk image and drag Dust Wave Installer to Applications. On Windows, open the setup executable. On Debian or Ubuntu, open the Debian package in your software installer. Launch **Dust Wave Installer** and choose an app.
+2. Name your site. In **GitHub account**, sign in to GitHub or create an account. Choose **Create a GitHub setup token**. Check the account on GitHub, keep the preselected permissions, choose a **7-day expiration**, and generate the token. Paste it into the installer and choose **Connect this GitHub account**. Check the username shown, the proposed site owner, and your admin email. Builds configured for GitHub device approval show a sign-in button and code instead. [Create a GitHub account](https://github.com/signup)
+3. Connect Cloudflare and choose where the site will live. The wizard suggests a repository name, detects your time zone and checks for address conflicts. Review the settings and choose **Create public repository**. Anyone can read files and their history, including Portfolio drafts and uploads and Store or Pool draft content. [What people can see on GitHub](#what-people-can-see-on-github)
+4. Follow the service steps for your app and choose **Deploy app**. GitHub Actions runs the build in your repository. Use **Continue setup** to return to the installation, check progress, or finish a DNS change. When the installer verifies the site, open and bookmark its **admin** link. Replace the sample content and check settings there before sharing your site.
 
-You can stop the Codespace after setup. GitHub and Cloudflare keep hosting your site. To resume an unfinished installation, reopen the same Codespace. Deleting it removes its setup progress and workspace credentials. GitHub applies your account’s Codespaces allowances and charges. [Manage Codespaces](https://github.com/codespaces) · [GitHub Codespaces billing](https://docs.github.com/en/billing/concepts/product-billing/github-codespaces)
+The GitHub setup token grants access to public repositories and workflows, user profile and email, and organization membership. It can apply to other public repositories you can access. The installer keeps it in memory for this session. After setup, revoke it in GitHub’s **Personal access tokens → Tokens (classic)** settings. Reconnect when you next need to deploy or update. [Manage or revoke GitHub tokens](https://github.com/settings/tokens)
 
 | Product | Hosting and setup | What you receive |
 | --- | --- | --- |
-| Portfolio | GitHub Pages, Cloudflare Worker and D1, GitHub publishing app, Resend | Owner-branded visitor site and editor. A fictional gallery, writing sample and bio start in the draft. Publish uses the owner’s GitHub repository. |
 | Scheduler | Cloudflare Worker with assets and a SQLite Durable Object, Google Calendar, Turnstile, Resend | A paused booking page with a sample meeting type. Connect the calendar and verify the schedule in admin before enabling bookings. |
 | Store | GitHub Pages storefront and a Cloudflare checkout Worker, KV, Durable Object, R2, Stripe sandbox, Turnstile, Resend | A sample physical item with variants, a download and a ticket. Configure inventory and confirm test fulfillment in Store. |
 | Pool | GitHub Pages campaign site and a Cloudflare pledge Worker, KV, Durable Objects, Stripe sandbox, Turnstile, Resend | One fictional campaign with two reward tiers and an update. Verify test pledging and deadline settlement in Pool. |
+| Portfolio | GitHub Pages, Cloudflare Worker and D1, GitHub publishing app, Resend | Owner-branded visitor site and editor. A fictional gallery, writing sample and bio start in the draft. Publish uses the owner’s GitHub repository. |
 
 Use an HTTPS address where the app owns the root path. Portfolio, Store and Pool publish static files to GitHub Pages using a custom domain or the owner’s root GitHub Pages repository. Store checkout and Pool pledges go directly to their respective Cloudflare Workers and Stripe. GitHub Free supports Pages from a public repository. Serving Pages from a private repository requires an eligible paid plan. For a workers.dev address, choose the actual Worker name and your account’s registered subdomain. The wizard checks for conflicting hostnames. [GitHub Pages availability](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages) · [Custom domains for GitHub Pages](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site)
 
@@ -28,13 +28,15 @@ Choose **Continue setup** to reopen an installation. The service panels are spec
 
 - **Resend, all four apps.** Authorize your Resend team, then choose a sending domain or add one you control. Review the outgoing mail records. The installer can add missing records in Cloudflare and request verification. If another provider hosts DNS, open the domain in Resend for assisted setup or copy the displayed records. Once verified, choose a From address. You can send a test message to the installation owner and check its delivery status. Deployment can create a sending-only key restricted to the verified domain. [Resend domains](https://resend.com/domains)
 - **Stripe, Store and Pool.** Create or select a sandbox and enter its test keys. The installer identifies the account and checks access to the app’s checkout resources. After Worker deployment, configure the webhook to subscribe to the app’s events and install its signing secret. Run a sample purchase or pledge with a Stripe test card, then follow the endpoint link to confirm a successful delivery. Live payment activation is a separate step in the generated app’s release instructions. [Stripe testing](https://docs.stripe.com/testing)
-- **Google Calendar, Scheduler.** A single calendar owner can use Google’s Personal mode onboarding. Workspace or shared installations can use the guided Internal or External setup. The installer supplies the exact redirect URI. If Google Cloud CLI is signed in, you can select a project, check Calendar API status and enable it from the wizard. You can also complete those steps in the linked Console. Import the web client JSON on your computer or enter the client details manually. After deployment, open Scheduler admin, connect your Google account, choose the calendars, and verify the connection. [Google Auth Platform setup](https://support.google.com/cloud/answer/15544987)
+- **Google Calendar, Scheduler.** A single calendar owner can use Google’s Personal mode onboarding. Workspace or shared installations can use the guided Internal or External setup. The installer supplies the exact redirect URI. In the optional local source workflow, if Google Cloud CLI is signed in, you can select a project, check Calendar API status and enable it from the wizard. You can also complete those steps in the linked Console. Import the web client JSON on your computer or enter the client details manually. After deployment, open Scheduler admin, connect your Google account, choose the calendars, and verify the connection. [Google Auth Platform setup](https://support.google.com/cloud/answer/15544987)
 
 Use the generated project’s release instructions to replace samples and configure live operation.
 
-## Optional desktop setup
+## Other ways to run the installer
 
-For an editable copy on your own computer, extract the desktop archive and open **Launch Dust Wave Installer**. It includes Node for the wizard. The desktop path uses Git, GitHub CLI, npm, and Ruby and Bundler for the builds that require them. It keeps projects under `~/Dust Wave Installations/<owner>/<repo>`. To run from source, clone this repository with its submodules and run `npm ci` followed by `npm start` with a supported patched Node release. [Desktop releases](https://github.com/aindaco1/dust-wave-installer/releases)
+The browser version runs in a private GitHub Codespace. Open **.local/OPEN-INSTALLER.md** in that workspace and follow its launch link. The browser wizard supports a choice of public or private repositories. On GitHub Free, choose public for an app that uses Pages. Resume the same Codespace to continue setup, and stop it between sessions to manage usage. [Open browser setup](https://codespaces.new/aindaco1/dust-wave-installer?quickstart=1) · [Codespaces billing](https://docs.github.com/en/billing/concepts/product-billing/github-codespaces)
+
+For an editable local checkout, use the optional source launcher with Git, GitHub CLI, npm and the build tools required by your app. Clone this repository with submodules, run `npm ci` and then `npm start` on a supported patched Node release. This workflow keeps projects under `~/Dust Wave Installations/<owner>/<repo>`.
 
 ## What people can see on GitHub
 
@@ -49,9 +51,9 @@ For Store and Pool reports, choose a project email address you are comfortable s
 
 ## Where setup information goes
 
-The browser option keeps working copies, private resume settings and resource IDs inside the owner’s Codespace. The desktop option keeps this data on the owner’s computer. Both use the same product releases and setup steps. Public installation receipts live in each generated repository at `.dust-wave/install.json`. The admin email and provider credentials stay outside that receipt.
+The native app keeps private resume settings and resource IDs on your computer. GitHub keeps the generated public repository. The Codespaces workflow keeps its working copy and private resume settings inside your Codespace. Public installation receipts live in each generated repository at `.dust-wave/install.json`. The admin email and provider credentials stay outside that receipt.
 
-The start link authorizes the current installer session. Keep it private. GitHub manages the workspace sign-in. GitHub publishing requires an additional device approval for the owner’s repositories. The wizard sends service credentials to the chosen providers; Worker deployment uses a temporary private file. Enabling the commerce Worker deployment workflow explicitly saves a separate Cloudflare token in the owner’s GitHub Actions secrets.
+Native deployment uses a temporary GitHub Actions environment in your repository for the build credentials. In the Codespaces or source workflow, the start link authorizes the current installer session. Keep it private. GitHub publishing uses an additional device approval, and Worker deployment uses a temporary private file. Enabling the commerce Worker deployment workflow explicitly saves a separate Cloudflare token in the owner’s GitHub Actions secrets.
 
 ## Update an installation
 

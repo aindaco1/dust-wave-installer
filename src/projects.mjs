@@ -760,6 +760,7 @@ export async function hostedSummary(record) {
   return {
     settings,
     hosted: true,
+    ...(record.native && { native: true, ready: false }),
     requestId: record.requestId,
     visibility: record.visibility,
     published,
@@ -811,7 +812,7 @@ function newer(version, installed) {
   const index = a.findIndex((val, n) => val !== b[n]);
   return index >= 0 && a[index] > b[index];
 }
-export async function discoverRelease(recipe) {
+export async function discoverRelease(recipe, installerRepo = 'aindaco1/dust-wave-installer') {
   const packageJson = await jsonFile(
     new URL('../package.json', import.meta.url),
   );
@@ -819,7 +820,7 @@ export async function discoverRelease(recipe) {
     .slice(1)
     .replace(/\.git$/, '');
   const [launcher, product] = await Promise.all(
-    ['aindaco1/dust-wave-installer', upstream].map(async (repo) => {
+    [installerRepo, upstream].map(async (repo) => {
       try {
         return await ghApi('repos/' + repo + '/releases/latest');
       } catch (e) {

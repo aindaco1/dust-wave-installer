@@ -37,7 +37,9 @@ export function codespaceOrigin(env) {
 }
 
 export async function launch({
-  port, open = false, codespaces, createSite = async (input, conn) =>
+  port, open = false, codespaces, native = false, createSite = native
+    ? async (input, conn) => (await import('./native-repo.mjs')).createNativeSite(input, conn)
+    : async (input, conn) =>
     (await import('./hosted-site.mjs')).createHostedSite(input, conn),
 } = {}) {
   const token = randomBytes(32).toString('base64url'),
@@ -46,7 +48,7 @@ export async function launch({
   let origin = hosted ? codespaceOrigin(codespaces) : undefined;
   const hosts = new Set();
   const hostedLock = 'hosted:create-site';
-  const conn = connections(() => origin, { hosted });
+  const conn = connections(() => origin, { hosted, native });
   const server = http.createServer(async (req, res) => {
     const send = (status, type, body) => {
       res.writeHead(status, { 'Content-Type': type + '; charset=utf-8' });
@@ -117,7 +119,7 @@ export async function launch({
             };
           }),
         );
-        result = { products, hosted };
+        result = { products, hosted, ...(native && { native: true }) };
       } else if (req.method === 'GET' && url.pathname === '/api/installations')
         result = await installations();
       else if (
@@ -125,8 +127,10 @@ export async function launch({
         req.headers['content-type']?.split(';')[0] === 'application/json'
       ) {
         const creating = url.pathname === '/api/create-site';
-        if (creating && !hosted)
+        if (creating && !hosted && !native)
           return send(404, 'application/json', JSON.stringify({ error: 'Create Site requires a Codespace.' }));
+        if (native && ['/api/install', '/api/publish'].includes(url.pathname))
+          throw new Error('Use Create site to publish from the desktop app.');
         const webRequest = new Request(origin + url.pathname, {
           method: 'POST',
           headers: req.headers,
@@ -169,15 +173,20 @@ export async function launch({
                 result = await publish(input);
                 break;
               case '/api/update-check':
-                result = await withUpdate(input);
+                result = native ? await (await import('./native-updates.mjs')).nativeUpdate(input) : await withUpdate(input);
                 break;
               case '/api/update':
-                result = await withUpdate(input, true);
+                result = native ? await (await import('./native-updates.mjs')).nativeUpdate(input, true) : await withUpdate(input, true);
                 break;
               case '/api/provider':
                 result = await provider(input, {
                   ...conn,
-                  deploy: async (i, s, dir) =>
+                  native,
+                  ...(native && {
+                    project: (await import('./native-repo.mjs')).nativeProject,
+                    deployStatus: async (i, s) => (await import('./native-deploy.mjs')).nativeDeployStatus(i, s, conn),
+                  }),
+                  deploy: native ? async (i, s) => (await import('./native-deploy.mjs')).nativeDeploy(i, s, conn) : async (i, s, dir) =>
                     (await import('./deployment.mjs')).deploy(i, s, dir, conn),
                 });
                 break;
@@ -201,7 +210,7 @@ export async function launch({
       send(
         [404, 413].includes(error.status) ? error.status : 400,
         'application/json',
-        JSON.stringify({ error: publicError(error, { hosted }) }),
+        JSON.stringify({ error: publicError(error, { hosted, native }) }),
       );
     }
   });

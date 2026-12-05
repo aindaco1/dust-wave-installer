@@ -19,16 +19,8 @@ const upstream = [
 const localTemplate = (leaf) => readFile(new URL('./templates/' + leaf, import.meta.url));
 const json = (value) => JSON.stringify(value, null, 2) + '\n';
 
-async function materialize({ sourceDir, targetDir, settings }) {
-  await copyFiles(sourceDir, targetDir, upstream);
-  await promisify(execFile)('git', ['apply', '--no-index', fileURLToPath(new URL('./neutral.patch', import.meta.url))], { cwd: targetDir });
+function configuration(settings) {
   const { published, draft } = starterCatalogs(settings);
-  const pkg = JSON.parse(await readFile(join(sourceDir, 'package.json'), 'utf8'));
-  const lock = JSON.parse(await readFile(join(sourceDir, 'package-lock.json'), 'utf8'));
-  pkg.name = lock.name = lock.packages[''].name = 'portfolio';
-  pkg.scripts = { dev: 'node scripts/dev.mjs', build: 'node scripts/build.mjs',
-    'build:production': 'node scripts/build.mjs --production', 'check:pin': 'node scripts/check-pin.mjs',
-    test: 'node --test tests/*.test.mjs', check: 'npm test && npm run build:production' };
   const database = { binding: 'DB', database_name: settings.workerName + '-sessions', migrations_dir: 'migrations' };
   if (settings.databaseId) database.database_id = settings.databaseId;
   const workerHost = new URL(settings.workerUrl).hostname;
@@ -40,10 +32,24 @@ async function materialize({ sourceDir, targetDir, settings }) {
       ADMIN_ORIGIN: settings.siteUrl, GITHUB_OWNER: settings.owner, GITHUB_REPO: settings.repo },
     d1_databases: [database],
   };
-  const outputs = {
+  return {
     'content/catalog.json': published, '_editor/catalog.json': json(draft),
     'admin/config.json': json({ apiBase: settings.workerUrl }),
-    'worker/wrangler.jsonc': json(config), 'package.json': json(pkg), 'package-lock.json': json(lock),
+    'worker/wrangler.jsonc': json(config),
+  };
+}
+
+async function materialize({ sourceDir, targetDir, settings }) {
+  await copyFiles(sourceDir, targetDir, upstream);
+  await promisify(execFile)('git', ['apply', '--no-index', fileURLToPath(new URL('./neutral.patch', import.meta.url))], { cwd: targetDir });
+  const pkg = JSON.parse(await readFile(join(sourceDir, 'package.json'), 'utf8'));
+  const lock = JSON.parse(await readFile(join(sourceDir, 'package-lock.json'), 'utf8'));
+  pkg.name = lock.name = lock.packages[''].name = 'portfolio';
+  pkg.scripts = { dev: 'node scripts/dev.mjs', build: 'node scripts/build.mjs',
+    'build:production': 'node scripts/build.mjs --production', 'check:pin': 'node scripts/check-pin.mjs',
+    test: 'node --test tests/*.test.mjs', check: 'npm test && npm run build:production' };
+  const outputs = {
+    ...configuration(settings), 'package.json': json(pkg), 'package-lock.json': json(lock),
     '_config.yml': 'title: Portfolio\nlang: en-US\nmarkdown: kramdown\nplugins: []\n',
     'assets/favicon.svg': await localTemplate('favicon.svg'),
     'README.md': await localTemplate('README.md'),
@@ -63,5 +69,5 @@ export default {
       /^assets\/media\/[a-z0-9][a-z0-9-]*\.(?:jpe?g|png|webp)$/.test(path) ||
       /^assets\/(?:videos\/[a-f0-9]{64}\.mp4|documents\/[a-f0-9]{64}\.pdf)$/.test(path);
   },
-  materialize,
+  configuration, materialize,
 };

@@ -115,6 +115,147 @@ function displayChoice(id, label, items, selected, applyLabel, apply) {
   );
 }
 
+const githubTokenSettings = 'https://github.com/settings/tokens';
+function githubTokenLink(createUrl) {
+  const create = safeLink('', createUrl);
+  return create?.origin === 'https://github.com' && create.pathname === '/settings/tokens/new'
+    ? create.href
+    : null;
+}
+
+export function nativeGithubAccess(onIdentity) {
+  const call = (action, fields) => api('POST', 'provider', { action, ...fields });
+  const message = resultBox();
+  const token = el('input', {
+    type: 'password',
+    autocomplete: 'new-password',
+    autocapitalize: 'none',
+    spellcheck: 'false',
+    maxlength: 512,
+  });
+  const create = safeLink('Create a GitHub setup token', githubTokenSettings);
+  const revocation = el(
+    'details',
+    { class: 'help' },
+    el('summary', {}, 'What access am I granting?'),
+    notice(
+      'This classic token can update public repositories you can access and their workflows. The installer also reads your account, verified email and organization memberships.',
+    ),
+    notice(
+      'The installer keeps the token in memory until you quit. To switch accounts, reopen the installer and connect the intended account. You can revoke the token in GitHub after setup.',
+    ),
+    safeLink('Manage or revoke GitHub tokens', githubTokenSettings),
+  );
+  const verify = button('Connect this GitHub account', submit, true);
+  const entry = el(
+    'div',
+    { class: 'token-entry', hidden: true },
+    notice(
+      'Open GitHub, confirm you’re signed in to the account that should own this site, and create a classic token. The link selects the permissions. Choose a 7-day expiration, then copy the token.',
+    ),
+    create,
+    el('label', {}, 'GitHub setup token', token),
+    verify,
+  );
+  const begin = button('Sign in to GitHub', () => run('github-connect'), true);
+  const approved = button('I’ve approved GitHub access', () => run('github-status'), true);
+  const recheck = button('Check GitHub connection', () => run('github-status'), true);
+  const manual = button(
+    'Use a GitHub setup token instead',
+    () => {
+      entry.hidden = false;
+      manual.hidden = true;
+      token.focus();
+    },
+    true,
+  );
+  manual.hidden = true;
+  const element = el(
+    'div',
+    {},
+    safeLink('Create a GitHub account', 'https://github.com/signup'),
+    row(begin, approved, recheck, manual),
+    entry,
+    revocation,
+    message,
+  );
+  begin.hidden = true;
+  approved.hidden = true;
+  function submit() {
+    const value = token.value.trim();
+    token.value = '';
+    if (!value) {
+      message.textContent = 'Paste the token you just copied from GitHub.';
+      token.focus();
+      return;
+    }
+    return run('github-token', { githubToken: value });
+  }
+  token.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      submit();
+    }
+  });
+  let generation = 0;
+  async function apply(data, initiated, attempt) {
+    if (attempt !== generation || !element.isConnected) return;
+    begin.hidden = true;
+    approved.hidden = true;
+    entry.hidden = true;
+    const createUrl = githubTokenLink(data.createUrl);
+    if (createUrl) create.href = createUrl;
+    manual.hidden = !createUrl || ['connected', 'token-required'].includes(data.status);
+    recheck.hidden = ['pending', 'signed-out', 'token-required'].includes(data.status);
+    message.replaceChildren();
+    if (data.status === 'connected' && data.login) {
+      message.textContent = 'Signed in as ' + data.login + '.';
+      if (onIdentity) await onIdentity(data.login);
+    } else if (data.status === 'token-required') {
+      if (!createUrl)
+        throw Error('Could not obtain the GitHub setup link. Check your connection again.');
+      entry.hidden = false;
+      message.textContent = 'Connect the GitHub account that will own this installation.';
+    } else if ((data.status === 'pending' || initiated) && (data.links?.length || data.url)) {
+      message.append(
+        notice(data.message || 'Approve access in your browser, then return here.'),
+        links(data.links || []),
+      );
+      if (data.url) message.append(safeLink('Continue on GitHub', data.url));
+      approved.hidden = false;
+    } else {
+      begin.hidden = false;
+      message.textContent =
+        data.message || 'Sign in to the GitHub account that will own this site.';
+    }
+  }
+  function run(action, fields = {}) {
+    const attempt = ++generation;
+    return task({
+      target: message,
+      progress:
+        action === 'github-token'
+          ? 'Verifying the token and account with GitHub…'
+          : 'Checking GitHub sign-in…',
+      run: async () => {
+        const data = await call(action, fields);
+        await apply(data, action === 'github-connect', attempt);
+      },
+    });
+  }
+  async function check() {
+    const attempt = ++generation;
+    try {
+      await apply(await call('github-status'), false, attempt);
+    } catch (error) {
+      if (attempt !== generation || !element.isConnected) return;
+      message.textContent = error.message;
+      begin.hidden = false;
+    }
+  }
+  return { element, check };
+}
+
 export function githubGuide(state, read, apply, fields, options = {}) {
   const hosted = !!options.identity;
   const status = resultBox();
@@ -138,27 +279,35 @@ export function githubGuide(state, read, apply, fields, options = {}) {
     );
   }
   function found(data) {
+    const previousLogin = state.login;
     state.owners = data.owners || [];
     state.login = data.login;
     const personal = state.owners.some((owner) => owner.login === data.login);
     const fill = {};
-    if (!read().owner && personal && (!hosted || !options.edited('owner'))) fill.owner = data.login;
+    const switchedAccount = options.native && previousLogin && previousLogin !== data.login;
+    if ((!read().owner || switchedAccount) && personal && (!hosted || !options.edited('owner')))
+      fill.owner = data.login;
+    if (switchedAccount && !options.edited('adminEmail')) fill.adminEmail = data.email || '';
     if (hosted && !read().adminEmail && !options.edited('adminEmail') && data.email)
       fill.adminEmail = data.email;
     if (Object.keys(fill).length) apply(fill, false);
     displayOwners();
-    status.textContent = hosted
-      ? 'Signed in as ' +
-        data.login +
-        '.' +
-        (read().owner
-          ? ' Your site will belong to ' + read().owner + '.'
-          : ' Choose your repository owner below.')
-      : fill.owner
-        ? 'Filled in your GitHub username. You can choose a different owner below.'
-        : state.owners.length
-          ? 'Choose the account that will own this repository.'
-          : 'GitHub returned no accounts. Check your sign-in or enter the owner below.';
+    status.textContent = options.native
+      ? read().owner
+        ? 'Your site will belong to ' + read().owner + '.'
+        : 'Choose a repository owner below.'
+      : hosted
+        ? 'Signed in as ' +
+          data.login +
+          '.' +
+          (read().owner
+            ? ' Your site will belong to ' + read().owner + '.'
+            : ' Choose your repository owner below.')
+        : fill.owner
+          ? 'Filled in your GitHub username. You can choose a different owner below.'
+          : state.owners.length
+            ? 'Choose the account that will own this repository.'
+            : 'GitHub returned no accounts. Check your sign-in or enter the owner below.';
   }
   const find = () => {
     state.owners = [];
@@ -238,13 +387,22 @@ export function githubGuide(state, read, apply, fields, options = {}) {
     row(repoCheck),
     check,
   );
+  const access =
+    options.native &&
+    nativeGithubAccess(async (login) => {
+      const data = await options.identity(true);
+      if (!section.isConnected) return;
+      if (data.login !== login)
+        throw Error('The signed-in account changed. Check your GitHub connection again.');
+      found(data);
+    });
   const section = hosted
     ? el(
         'section',
         { class: 'panel guide' },
         el('h2', {}, 'GitHub account'),
         status,
-        row(init, again),
+        access ? access.element : row(init, again),
         overrides,
       )
     : el(
@@ -267,6 +425,7 @@ export function githubGuide(state, read, apply, fields, options = {}) {
     again.hidden = true;
   }
   async function discover(force = false) {
+    if (access) return access.check();
     status.textContent = 'Finding your GitHub account…';
     try {
       const data = await options.identity(force);
@@ -300,6 +459,37 @@ function pages(owner) {
   return /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/i.test(owner)
     ? owner.toLowerCase() + '.github.io'
     : '';
+}
+
+export function cloudflareTokenHelp(product) {
+  const resources = {
+    scheduler: 'Scheduler uses a Turnstile widget.',
+    portfolio: 'Portfolio creates a D1 database for editor sessions.',
+    pool: 'Pool creates Workers KV namespaces and a Turnstile widget.',
+    store:
+      'Store creates Workers KV namespaces, an R2 bucket for downloads and a Turnstile widget.',
+  };
+  return el(
+    'details',
+    { class: 'help' },
+    el('summary', {}, 'Which Cloudflare permissions do I need?'),
+    el(
+      'p',
+      {},
+      'In API Tokens, choose Create Token. Limit access to the account that will host this app and the zones (domains) you own. Give it read access to account settings, zones, DNS and Workers to find available addresses.',
+    ),
+    el(
+      'p',
+      {},
+      'To deploy with the same token, allow it to create Workers and edit the resources for this app. ' +
+        resources[product] +
+        ' Allow Workers Routes edits for a custom Worker domain, and DNS edits if you want the installer to add records.',
+    ),
+    safeLink(
+      'Cloudflare’s guide to Worker access',
+      'https://developers.cloudflare.com/workers/authorization/workers/',
+    ),
+  );
 }
 
 export function cloudflareGuide(product, state, read, apply, fields, options = {}) {
@@ -626,6 +816,7 @@ export function cloudflareGuide(product, state, read, apply, fields, options = {
   });
   function connect(useKey) {
     if (useKey && !token.value.trim()) {
+      token.focus();
       region.textContent = 'Enter your scoped setup token first.';
       return;
     }
@@ -660,6 +851,25 @@ export function cloudflareGuide(product, state, read, apply, fields, options = {
       },
     );
   }
+  const tokenEntry = el(
+    'div',
+    { class: 'token-entry' },
+    options.native
+      ? notice(
+          'Open Cloudflare in your browser and create a token for the account that will host your app. Paste it here so the installer can find your addresses.',
+        )
+      : null,
+    safeLink('Create a Cloudflare token', 'https://dash.cloudflare.com/profile/api-tokens'),
+    el('label', { for: token.id }, 'Cloudflare discovery token'),
+    token,
+    notice(
+      'Use an account-scoped token that can list accounts and read zones, DNS records and Workers.',
+    ),
+    options.native ? cloudflareTokenHelp(product) : null,
+    row(
+      button(options.native ? 'Connect Cloudflare' : 'Use scoped token', () => connect(true), true),
+    ),
+  );
   const section = el(
     'section',
     { class: 'panel guide' },
@@ -671,23 +881,15 @@ export function cloudflareGuide(product, state, read, apply, fields, options = {
     ),
     safeLink('Create a Cloudflare account', 'https://dash.cloudflare.com/sign-up'),
     hosted ? null : fields.workerName,
-    row(button('Connect Cloudflare', () => connect(false), true)),
-    el(
-      'details',
-      { class: 'help' },
-      el('summary', {}, 'Connect with a scoped token'),
-      el(
-        'div',
-        { class: 'token-entry' },
-        el('label', { for: token.id }, 'Cloudflare discovery token'),
-        token,
-        notice(
-          'Use an account-scoped token that can list accounts and read zones, DNS records and Workers.',
+    options.native ? null : row(button('Connect Cloudflare', () => connect(false), true)),
+    options.native
+      ? tokenEntry
+      : el(
+          'details',
+          { class: 'help' },
+          el('summary', {}, 'Connect with a scoped token'),
+          tokenEntry,
         ),
-        safeLink('Create a Cloudflare token', 'https://dash.cloudflare.com/profile/api-tokens'),
-        row(button('Use scoped token', () => connect(true), true)),
-      ),
-    ),
     region,
     selection,
     addressEditor,

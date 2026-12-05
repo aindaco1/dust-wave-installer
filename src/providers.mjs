@@ -152,9 +152,10 @@ async function webhook(input, s) {
 export async function provider(
   input,
   {
+    project = localProject, native = false, deployStatus,
     resendKey,
     connectResend,
-    connectGithub,
+    connectGithub, githubStatus, githubToken,
     githubManifest,
     deploy,
     connectCloudflare,
@@ -163,11 +164,16 @@ export async function provider(
   } = {},
 ) {
   const action = input.action;
+  if (native && action === 'github-token') return githubToken(input.githubToken);
+  if (native && action === 'github-status') return githubStatus();
+  if (native && action === 'github-connect') return connectGithub();
   if (action === 'github-status') {
     const user = await ghApi('user');
     return { message: 'Signed in to GitHub as ' + user.login + '.' };
   }
   if (action === 'github-login') return connectGithub();
+  if (native && (action === 'setup-tools' || action.startsWith('google-')))
+    throw Error('Use the guided account setup in the desktop app.');
   if (action === 'setup-tools') return localTools(input.product);
   if (action === 'github-owners') return githubOwners();
   if (action === 'github-repo-check') return githubRepoCheck(input);
@@ -190,7 +196,7 @@ export async function provider(
       ? cloudflareDomains(c)
       : checkHosting(hostingSettings(input), c, workerSettings);
   }
-  const { s, dir } = await localProject(input);
+  const { s, dir } = await project(input);
   if (['google-projects', 'google-calendar-status', 'google-calendar-enable'].includes(action))
     return googleCalendar(input, s);
   if (action === 'github-repo-settings') return checkPublishedRepository(s);
@@ -289,6 +295,7 @@ export async function provider(
       return checkTestEmail(s, input, key, state);
     }
   }
+  if (native && action === 'deploy-status') return deployStatus(input, s);
   if (action === 'deploy') return deploy(input, s, dir);
   throw new Error('Unknown provider action.');
 }

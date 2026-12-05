@@ -101,7 +101,7 @@ export async function installSampleDownload(
         location.name,
     },
   ];
-  if (!(await lstat(join(stage, sampleFile))).isFile())
+  if (stage && !(await lstat(join(stage, sampleFile))).isFile())
     throw new Error(
       'The sample download is missing from the prepared Store checkout.',
     );

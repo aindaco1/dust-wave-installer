@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { onboardingFixture, exerciseOnboarding } from './onboarding-browser.mjs';
+import { exerciseNative } from './native-browser.mjs';
 import { exerciseHosted } from './hosted-browser.mjs';
 import { googleFixture, exerciseGoogleCalendar } from './google-calendar-browser.mjs';
 import { emailPaymentsFixture, exerciseResend, exerciseStripe } from './email-payments-browser.mjs';
@@ -368,6 +369,7 @@ try {
   assert.equal(new URL(page.url()).hash, '');
   await exerciseOnboarding({ browser, origin, token, calls, accessibility, checks });
   await exerciseHosted({ browser, origin, token, accessibility, checks });
+  await exerciseNative({ browser, origin, token, accessibility, checks });
   assert.deepEqual(pageErrors, []);
   checks.push(
     'API authorization verified on ' + calls.length + ' requests; zero browser exceptions.',

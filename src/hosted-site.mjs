@@ -59,7 +59,7 @@ function validateRetry(input, record, actorId) {
   return record;
 }
 
-async function chooseDestination(input, profile, github) {
+async function chooseDestination(input, profile, github, native) {
   const initial = settingsFor(input);
   const preferred = initial.repo;
   const rootHost = initial.owner.toLowerCase() + '.github.io';
@@ -94,6 +94,7 @@ async function chooseDestination(input, profile, github) {
     const record = {
       ...settings,
       hosted: true,
+      ...(native && { native: true }),
       requestId: input.requestId,
       actorId: profile.actorId,
       preferredRepo: preferred,
@@ -116,7 +117,7 @@ async function chooseDestination(input, profile, github) {
 export async function createHostedSite(
   input,
   conn,
-  { github = ghApi, command, getRemote, build } = {},
+  { github = ghApi, command, getRemote, build, nativePublish } = {},
 ) {
   if (typeof input.requestId !== 'string' || !uuid.test(input.requestId))
     throw new Error(
@@ -150,9 +151,11 @@ export async function createHostedSite(
   }
   const record = saved
     ? validateRetry(input, saved, profile.actorId)
-    : await chooseDestination({ ...input, requestId }, profile, github);
+    : await chooseDestination({ ...input, requestId }, profile, github, Boolean(nativePublish));
   const settings = settingsFor(record);
   if (session) conn.linkSetupAccount(settings, session);
+  if (Boolean(record.native) !== Boolean(nativePublish)) throw Error('Resume this installation with its original installer.');
+  if (nativePublish) return nativePublish(record, profile);
   const prior = await hostedSummary(record);
   if (prior.published) {
     const readiness = await checkPublishedRepository(settings, github);

@@ -1,4 +1,5 @@
 import { api, button, el, field, links, readForm, task } from './ui.js';
+import { cloudflareTokenHelp, nativeGithubAccess } from './onboarding.js';
 import { emailSetup } from './email-setup.js';
 import { googleCalendarPanel } from './google-calendar.js';
 
@@ -78,6 +79,24 @@ function copyValue(label, value) {
   return row;
 }
 
+export function recordList(records) {
+  if (!Array.isArray(records) || !records.length) return null;
+  return el(
+    'ul',
+    { class: 'paths' },
+    records.map((record) =>
+      el(
+        'li',
+        {},
+        el('strong', {}, record.type + (record.status ? ' · ' + record.status : '')),
+        copyValue('Name', record.name),
+        copyValue('Value', record.value),
+        record.priority == null ? null : copyValue('Priority', record.priority),
+      ),
+    ),
+  );
+}
+
 function panel(settings, definition, { onResult, onStart, panels }) {
   const lastAction = el('span', { class: 'last-action' });
   const result = el('div', {
@@ -141,7 +160,7 @@ function panel(settings, definition, { onResult, onStart, panels }) {
           lastAction.textContent = String(data.status).replace(/[-_]/g, ' ');
           lastAction.classList.toggle(
             'follow-up',
-            !['active', 'verified', 'delivered', 'connected'].includes(data.status),
+            !['active', 'verified', 'delivered', 'connected', 'ready'].includes(data.status),
           );
         } else {
           const states = {
@@ -158,22 +177,11 @@ function panel(settings, definition, { onResult, onStart, panels }) {
           lastAction.textContent = states[action.id] || 'Response received';
         }
         result.replaceChildren(el('span', {}, data.message || 'Step finished.'));
-        if (data.records?.length) {
-          const list = el('ul', { class: 'paths' });
-          for (const record of data.records) {
-            const li = el(
-              'li',
-              {},
-              el('strong', {}, record.type + (record.status ? ' · ' + record.status : '')),
-              copyValue('Name', record.name),
-              copyValue('Value', record.value),
-            );
-            if (record.priority != null) li.append(copyValue('Priority', record.priority));
-            list.append(li);
-          }
-          result.append(list);
+        if (!definition.deploymentReceipt) {
+          const records = recordList(data.records);
+          if (records) result.append(records);
+          result.append(links(data.links || []));
         }
-        result.append(links(data.links || []) || '');
         if (data.url) {
           const label =
             action.id === 'github-manifest'
@@ -203,6 +211,7 @@ function panel(settings, definition, { onResult, onStart, panels }) {
     { class: 'provider', 'data-provider': primary.id },
     el('summary', {}, el('span', {}, definition.title), ' ', lastAction),
     el('p', {}, definition.text),
+    definition.help,
     definition.steps
       ? el(
           'ol',
@@ -222,7 +231,7 @@ function panel(settings, definition, { onResult, onStart, panels }) {
 export function providerSetup(
   settings,
   onboardingAccountId = '',
-  { hosted = false, onDeploy } = {},
+  { hosted = false, native = false, onDeploy } = {},
 ) {
   const repoUrl =
     'https://github.com/' +
@@ -237,7 +246,11 @@ export function providerSetup(
     {
       title: 'GitHub connection',
       text: 'Check which GitHub account will own the repository. GitHub asks for workflow access so the installer can publish the app’s deployment files.',
-      links: [link('GitHub sign-in help', providerUrls.github)],
+      links: [
+        native
+          ? link('Open GitHub', 'https://github.com/')
+          : link('GitHub sign-in help', providerUrls.github),
+      ],
       actions: [
         {
           id: 'github-status',
@@ -258,13 +271,18 @@ export function providerSetup(
     },
     {
       title: 'Cloudflare account',
-      text: 'Authorize setup in Cloudflare, then choose your account. You can also check access with an account ID and scoped token.',
-      connect: {
-        id: 'cloudflare-connect',
-        label: 'Connect Cloudflare',
-        progress:
-          'Approve the connection in Cloudflare. Keep this tab open while the installer reads the available accounts…',
-      },
+      help: native ? cloudflareTokenHelp(settings.product) : null,
+      text: native
+        ? 'Create a setup token in Cloudflare, paste it here, then choose Connect using a scoped token. A previously connected account can be checked by its account ID.'
+        : 'Authorize setup in Cloudflare, then choose your account. You can also check access with an account ID and scoped token.',
+      connect: native
+        ? null
+        : {
+            id: 'cloudflare-connect',
+            label: 'Connect Cloudflare',
+            progress:
+              'Approve the connection in Cloudflare. Keep this tab open while the installer reads the available accounts…',
+          },
       fields: [cfAccount, cfToken],
       links: cfLinks,
       check: (values, action) => {
@@ -300,10 +318,12 @@ export function providerSetup(
       : '';
     definitions.push({
       title: 'GitHub Pages',
-      text:
-        'Publish your static site from the repository’s GitHub Actions workflow.' +
-        serviceNote +
-        ' Availability depends on your GitHub plan and repository visibility.',
+      text: native
+        ? 'Deployment enables GitHub Pages and requests the first build. If the Pages build needs another attempt, use this step.' +
+          serviceNote
+        : 'Publish your static site from the repository’s GitHub Actions workflow.' +
+          serviceNote +
+          ' Availability depends on your GitHub plan and repository visibility.',
       links: [pagesSettings],
       actions: [
         {
@@ -316,7 +336,9 @@ export function providerSetup(
     if (siteHost !== pagesHost)
       definitions.push({
         title: 'Point the site address to Pages',
-        text: 'Once the custom domain is set in GitHub Pages, add this CNAME in Cloudflare. If another provider hosts your DNS, copy the record there.',
+        text: native
+          ? 'Deployment tries to connect your site address automatically. If it asks you to finish DNS, add this CNAME in Cloudflare or copy it to the provider that manages your domain.'
+          : 'Once the custom domain is set in GitHub Pages, add this CNAME in Cloudflare. If another provider hosts your DNS, copy the record there.',
         preview: [
           ['Type', 'CNAME'],
           ['Hostname', siteHost],
@@ -426,11 +448,13 @@ export function providerSetup(
             },
           ];
     definitions.push({
-      title: 'Deploy to Cloudflare',
-      text:
-        'Create or configure the app resources in your selected Cloudflare account and deploy the Worker at ' +
-        settings.workerUrl +
-        '. Review resource usage and billing in Cloudflare.',
+      title: native ? 'Deploy your app' : 'Deploy to Cloudflare',
+      deploymentReceipt: native,
+      text: native
+        ? 'Start a build in your own GitHub repository. The installer places deployment credentials in a temporary GitHub Actions environment to deploy the app to your Cloudflare account. Return here to check its progress.'
+        : 'Create or configure the app resources in your selected Cloudflare account and deploy the Worker at ' +
+          settings.workerUrl +
+          '. Review resource usage and billing in Cloudflare.',
       links: [
         ...cfLinks,
         ...(isScheduler
@@ -449,13 +473,15 @@ export function providerSetup(
       actions: [
         {
           id: 'deploy',
-          label: 'Deploy Worker',
-          progress: 'Configuring resources and deploying the Worker…',
+          label: native ? 'Deploy app' : 'Deploy Worker',
+          progress: native
+            ? 'Preparing your GitHub Actions deployment…'
+            : 'Configuring resources and deploying the Worker…',
         },
       ],
     });
   }
-  if (commerce)
+  if (commerce && !native)
     definitions.push({
       title: 'Repository deployment access',
       text: 'Optional. After deploying your Worker, save a scoped Cloudflare token in this repository’s GitHub Actions secrets and the account ID in its Actions variables. The repository can then deploy future Worker updates.',
@@ -583,8 +609,9 @@ export function providerSetup(
       );
     }
     if (action === 'deploy') {
-      email.finish(panels);
-      onDeploy?.();
+      if (!native || ['building', 'pages-pending', 'ready'].includes(data.status))
+        email.finish(panels);
+      onDeploy?.(data);
     }
     if (action.startsWith('email-')) return email.result(action, data, values, panels);
     if (action === 'stripe-sandbox' && data.stripeAccountId)
@@ -596,11 +623,35 @@ export function providerSetup(
       }
     }
   }
+  const recovery = new Set(['github-status', 'cf-check', 'pages', 'pages-dns']);
+  if (native)
+    definitions.sort(
+      (a, b) => Number(recovery.has(a.actions[0].id)) - Number(recovery.has(b.actions[0].id)),
+    );
   for (const def of definitions) {
+    if (native && def.actions[0].id === 'github-status') {
+      const access = nativeGithubAccess();
+      const connection = panel(
+        settings,
+        {
+          ...def,
+          help: access.element,
+          links: [],
+          actions: def.actions.filter((action) => action.id === 'github-repo-settings'),
+        },
+        { panels },
+      );
+      connection.addEventListener('toggle', () => {
+        if (connection.open) access.check();
+      });
+      panels.append(connection);
+      continue;
+    }
     if (isScheduler && def.actions[0].id === 'deploy') {
       panels.append(
         googleCalendarPanel(settings, {
           hosted,
+          native,
           copyValue,
           setCredentials: (credentials) => {
             for (const key of ['googleClientId', 'googleClientSecret']) {
@@ -649,7 +700,11 @@ export function providerSetup(
     el(
       'p',
       { class: 'intro' },
-      'Choose a service to set it up. Shared fields carry over within this installation tab. Setup keys are never saved in the form.',
+      native
+        ? 'Start with ' +
+            (settings.product === 'portfolio' ? 'Portfolio publishing access' : 'Connect Resend') +
+            '. Work down the service steps, then choose Deploy app. You can reopen this installation to check the build.'
+        : 'Choose a service to set it up. Shared fields carry over within this installation tab. Setup keys are never saved in the form.',
     ),
     panels,
     isScheduler

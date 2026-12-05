@@ -1,0 +1,84 @@
+name: Native desktop packages
+on:
+  workflow_dispatch:
+  workflow_call:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26.12.1
+      - run: npm ci
+      - run: node scripts/prepare-native-starters.mjs
+      - run: node tests/native-pack-check.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: native-starters
+          path: native-starters/*.json.gz
+          if-no-files-found: error
+  package:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            bundle: nsis
+            artifact: Windows-x64
+          - os: ubuntu-24.04
+            bundle: deb
+            artifact: Linux-amd64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26.12.1
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - name: Select Rust toolchain
+        run: rustup toolchain install 1.96.0 --profile minimal && rustup default 1.96.0
+      - run: npm ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: native-starters
+          path: native-starters
+      - run: node scripts/native/prepare.mjs
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Build native package
+        run: npm exec --yes --package=@tauri-apps/cli@2.13.0 -- tauri build --bundles ${{ matrix.bundle }} -- --locked
+      - name: Check installed Debian package
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p "$RUNNER_TEMP/installed"
+          dpkg-deb -x src-tauri/target/release/bundle/deb/*.deb "$RUNNER_TEMP/installed"
+          node scripts/native/check-runtime.mjs "$RUNNER_TEMP/installed"
+      - name: Check installed Windows package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe
+          $target = Join-Path $env:RUNNER_TEMP 'dwi-installed'
+          $result = Start-Process -FilePath $installer.FullName -ArgumentList "/S", "/D=$target" -Wait -PassThru
+          if ($result.ExitCode -ne 0) { throw 'NSIS installation failed' }
+          node scripts/native/check-runtime.mjs "$target"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Dust-Wave-Installer-${{ matrix.artifact }}
+          if-no-files-found: error
+          path: |
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+            src-tauri/target/release/bundle/deb/*.deb

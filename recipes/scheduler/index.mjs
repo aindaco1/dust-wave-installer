@@ -21,6 +21,26 @@ const json = value => JSON.stringify(value, null, 2) + '\n';
 const template = leaf => readFile(new URL('./templates/' + leaf, import.meta.url));
 const modelFile = 'worker/src/model.ts';
 
+function configuration(settings, jekyll) {
+  const host = new URL(settings.siteUrl).hostname;
+  const workersDev = host.endsWith('.workers.dev');
+  const bindings = { PUBLIC_ORIGIN: settings.siteUrl, OWNER_SLUG: 'book', OWNER_NAME: settings.name,
+    OWNER_TIMEZONE: settings.timezone || 'UTC', BRAND_NAME: settings.name, TURNSTILE_SITE_KEY: settings.turnstileSiteKey || '' };
+  const config = {
+    name: settings.workerName, main: 'worker/src/index.ts', compatibility_date: '2026-09-09',
+    compatibility_flags: ['nodejs_compat'], workers_dev: workersDev, preview_urls: false,
+    ...(!workersDev && { routes: [{ pattern: host, custom_domain: true }] }),
+    assets: { directory: './_site', binding: 'ASSETS', run_worker_first: true },
+    durable_objects: { bindings: [{ name: 'SCHEDULER', class_name: 'Scheduler' }] },
+    migrations: [{ tag: 'v1', new_sqlite_classes: ['Scheduler'] }], vars: bindings,
+    secrets: { required: ['SESSION_SECRET', 'ENCRYPTION_KEY', 'ADMIN_EMAIL','RESEND_API_KEY', 'EMAIL_FROM','TURNSTILE_SECRET_KEY'] },
+  };
+  return {
+    'wrangler.jsonc': json(config),
+    '_config.yml': jekyll.replace(/^timezone: .*$/m, 'timezone: ' + JSON.stringify(bindings.OWNER_TIMEZONE)),
+  };
+}
+
 async function materialize({ sourceDir, targetDir, settings }) {
   await copyFiles(sourceDir, targetDir, upstream);
   for (const suffix of ['', '-es']) {
@@ -45,20 +65,7 @@ async function materialize({ sourceDir, targetDir, settings }) {
     check: 'npm run check:pin && npm run types && npm run typecheck && npm test && npm run build',
     deploy: 'npm run check && wrangler deploy', setup: 'node scripts/setup.mjs', clean: 'node scripts/clean.mjs',
   };
-  const host = new URL(settings.siteUrl).hostname;
-  const workersDev = host.endsWith('.workers.dev');
-  const bindings = { PUBLIC_ORIGIN: settings.siteUrl, OWNER_SLUG: 'book', OWNER_NAME: settings.name,
-    OWNER_TIMEZONE: settings.timezone || 'UTC', BRAND_NAME: settings.name, TURNSTILE_SITE_KEY: settings.turnstileSiteKey || '' };
-  const config = {
-    name: settings.workerName, main: 'worker/src/index.ts', compatibility_date: '2026-09-09',
-    compatibility_flags: ['nodejs_compat'], workers_dev: workersDev, preview_urls: false,
-    ...(!workersDev && { routes: [{ pattern: host, custom_domain: true }] }),
-    assets: { directory: './_site', binding: 'ASSETS', run_worker_first: true },
-    durable_objects: { bindings: [{ name: 'SCHEDULER', class_name: 'Scheduler' }] },
-    migrations: [{ tag: 'v1', new_sqlite_classes: ['Scheduler'] }], vars: bindings,
-    secrets: { required: ['SESSION_SECRET', 'ENCRYPTION_KEY', 'ADMIN_EMAIL','RESEND_API_KEY', 'EMAIL_FROM','TURNSTILE_SECRET_KEY'] },
-  };
-  const jekyll = (await readFile(join(targetDir, '_config.yml'), 'utf8')).replace('timezone: America/Denver', 'timezone: ' + JSON.stringify(bindings.OWNER_TIMEZONE));
+  const configured = configuration(settings, await readFile(join(targetDir, '_config.yml'), 'utf8'));
   const ignore = await readFile(join(targetDir, '.gitignore'), 'utf8');
   // This source test's UTC instants describe a Mountain-time midnight boundary.
   const holidayTest = await readFile(join(sourceDir, 'worker/test/holidays.test.ts'), 'utf8');
@@ -67,7 +74,7 @@ async function materialize({ sourceDir, targetDir, settings }) {
   const bundleCommand = 'execFileSync("bundle", ["exec", "jekyll", "build"]';
   if (!build.includes(bundleCommand)) throw new Error('Review the Scheduler Jekyll build before packaging this release.');
   for (const [path, data] of Object.entries({
-    'wrangler.jsonc': json(config), 'package.json': json(pkg), '_config.yml': jekyll,
+    ...configured, 'package.json': json(pkg),
     '.gitignore': ignore + '\nworker-configuration.d.ts\n',
     'worker/test/starter.test.ts': await template('starter-test.txt'),
     'scripts/build.mjs': build.replace(bundleCommand, 'execFileSync("ruby", ["-S", "bundle", "exec", "jekyll", "build"]'),
@@ -86,5 +93,5 @@ export default {
     'shared/dust-wave-jekyll-template': { url: 'https://github.com/aindaco1/dust-wave-jekyll-template.git', commit: '351281a5aec60fa85653a3d23391e66fb860aae6' },
   },
   content: () => false, // Meetings, hours, branding and bookings live in the owner's Durable Object.
-  materialize,
+  configuration, materialize,
 };

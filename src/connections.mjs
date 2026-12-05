@@ -1,6 +1,7 @@
 import { randomBytes, createHash, createPrivateKey, sign } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { cloudflareLogin, hostedCloudflareLogin, cloudflareAccounts } from './cloudflare-login.mjs';
+import { nativeGithubAuth } from './native-auth.mjs';
 import { api } from './transport.mjs';
 import { ghApi as ghPublic } from './projects.mjs';
 
@@ -22,7 +23,7 @@ export function openBrowser(url) {
   child.on('error', () => {});
   child.unref();
 }
-export function connections(getOrigin, { hosted = false, deviceLogin = hostedCloudflareLogin } = {}) {
+export function connections(getOrigin, { hosted = false, native = false, deviceLogin = hostedCloudflareLogin } = {}) {
   const pending = new Map(),
     granted = new Map(),
     publishing = new Map();
@@ -236,7 +237,7 @@ export function connections(getOrigin, { hosted = false, deviceLogin = hostedClo
       };
       githubLogin = job;
       const child = spawn(
-        'gh',
+        process.env.DUST_WAVE_GH || 'gh',
         [
           'auth',
           'login',
@@ -270,7 +271,7 @@ export function connections(getOrigin, { hosted = false, deviceLogin = hostedClo
       child.stdout.on('data', observe);
       child.stderr.on('data', observe);
       child.on('error', () => {
-        job.message = 'Install GitHub CLI and try connecting again.';
+        job.message = native ? 'Reopen Dust Wave Installer and try signing in again.' : 'Install GitHub CLI and try connecting again.';
         job.done = true;
         notify();
       });
@@ -323,6 +324,7 @@ export function connections(getOrigin, { hosted = false, deviceLogin = hostedClo
     if (s) cloudflare.delete(target);
     else setupSession = undefined;
     let session;
+    if (native && !suppliedKey) throw Error('Connect a scoped Cloudflare setup token using the link in the installer.');
     if (hosted && !suppliedKey) {
       const job = cloudflareDeviceApproval(target);
       let timer;
@@ -380,7 +382,7 @@ export function connections(getOrigin, { hosted = false, deviceLogin = hostedClo
     githubManifest,
     githubKeys,
     callback,
-    connectGithub,
+    ...(native ? nativeGithubAuth() : { connectGithub }),
     resendKey: (s) => granted.get(key(s))?.token,
     forget: async (s) => {
       publishing.delete(key(s));
