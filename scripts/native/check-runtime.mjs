@@ -113,7 +113,7 @@ try {
     });
   const status = await provider('github-status');
   assert.equal(status.status, 200);
-  assert.equal((await status.json()).status, 'token-required');
+  assert.equal((await status.json()).status, 'signed-out');
   const owners = await provider('github-owners');
   assert.equal(
     owners.status,

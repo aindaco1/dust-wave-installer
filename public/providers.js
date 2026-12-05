@@ -1,4 +1,4 @@
-import { api, button, el, field, links, readForm, task } from './ui.js';
+import { copyValue, api, button, el, field, links, readForm, task } from './ui.js';
 import { cloudflareTokenHelp, nativeGithubAccess } from './onboarding.js';
 import { emailSetup } from './email-setup.js';
 import { googleCalendarPanel } from './google-calendar.js';
@@ -49,35 +49,6 @@ const captcha = [
   { name: 'siteKey', label: 'Turnstile site key' },
   { name: 'turnstileSecret', label: 'Turnstile secret key', type: 'password', secret: true },
 ];
-
-function copyValue(label, value) {
-  const text = String(value);
-  const code = el('code', {}, text);
-  const row = el('div', { class: 'copy-row' }, el('span', { class: 'fine' }, label), code);
-  if (navigator.clipboard)
-    row.append(
-      button(
-        'Copy ' + label.toLowerCase(),
-        async (event) => {
-          const control = event.currentTarget;
-          try {
-            await navigator.clipboard.writeText(text);
-            control.textContent = 'Copied';
-            control.setAttribute('aria-label', 'Copy ' + label.toLowerCase() + ' again');
-          } catch {
-            const range = document.createRange();
-            range.selectNodeContents(code);
-            const selection = document.getSelection();
-            selection.removeAllRanges();
-            selection.addRange(range);
-            control.textContent = 'Selected for copying';
-          }
-        },
-        true,
-      ),
-    );
-  return row;
-}
 
 export function recordList(records) {
   if (!Array.isArray(records) || !records.length) return null;

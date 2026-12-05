@@ -14,7 +14,13 @@ export async function exerciseNative({ browser, origin, token, accessibility, ch
   const sent = [];
   const runs = new Map();
   let signedIn = false;
-  let device = false;
+  let pending = false, externalOpens = 0;
+  const deviceUrl = 'https://github.com/login/device';
+  await page.route(deviceUrl, async route => {
+    externalOpens++;
+    await route.fulfill({ status: 204 }); // Tauri opens the external URL and keeps the wizard in place.
+  });
+  const prompt = { status: 'pending', userCode: 'EXAM-PLE1', verificationUrl: deviceUrl, pollAfterMs: 5000 };
   let reconnect = false;
   const btn = (name) => page.getByRole('button', { name, exact: true });
   const link = (name) => page.getByRole('link', { name, exact: true });
@@ -63,13 +69,7 @@ export async function exerciseNative({ browser, origin, token, accessibility, ch
         case 'github-status':
           payload = signedIn
             ? { status: 'connected', login: 'studio' }
-            : device
-              ? { status: 'signed-out' }
-              : {
-                  status: 'token-required',
-                  createUrl:
-                    'https://github.com/settings/tokens/new?description=Dust+Wave+Installer&scopes=public_repo,workflow,read:user,user:email,read:org',
-                };
+            : pending ? prompt : { status: 'signed-out', createUrl: 'https://github.com/settings/tokens/new' };
           break;
         case 'github-token':
           if (body.githubToken !== 'github-setup-fixture') {
@@ -81,12 +81,8 @@ export async function exerciseNative({ browser, origin, token, accessibility, ch
           }
           break;
         case 'github-connect':
-          assert.equal(device, true);
-          signedIn = true;
-          payload = {
-            message: 'Enter EXAM-PLE1 on GitHub.',
-            links: [{ label: 'Approve GitHub access', url: 'https://github.com/login/device' }],
-          };
+          pending = true;
+          payload = prompt;
           break;
         case 'setup-cloudflare-connect':
         case 'cloudflare-connect':
@@ -172,23 +168,16 @@ export async function exerciseNative({ browser, origin, token, accessibility, ch
       const name = page.getByLabel('Site name', { exact: true });
       await name.fill('Studio ' + p.name);
       if (!signedIn) {
-        const entry = page.getByLabel('GitHub setup token', { exact: true });
-        const create = new URL(await link('Create a GitHub setup token').getAttribute('href'));
-        assert.equal(create.origin + create.pathname, 'https://github.com/settings/tokens/new');
-        assert.deepEqual(
-          create.searchParams.get('scopes').split(',').sort(),
-          ['public_repo', 'workflow', 'read:user', 'user:email', 'read:org'].sort(),
-        );
-        assert.equal(await entry.getAttribute('type'), 'password');
-        await entry.fill('github-invalid-fixture');
-        await entry.press('Enter');
-        await page.getByText('The token needs workflow permission.').waitFor();
-        assert.equal(await entry.inputValue(), '');
-        await page.getByText('What access am I granting?', { exact: true }).click();
-        await link('Manage or revoke GitHub tokens').waitFor();
-        await accessibility('native GitHub token setup', page);
-        await entry.fill('github-setup-fixture');
-        await btn('Connect this GitHub account').click();
+        assert.equal(await page.getByLabel('GitHub setup token').isVisible(), false);
+        await btn('Sign in with GitHub').click();
+        await page.getByText('EXAM-PLE1', { exact: true }).waitFor();
+        await link('Open GitHub again').waitFor();
+        await accessibility('native GitHub browser approval', page);
+        assert.equal(externalOpens, 1);
+        signedIn = true;
+        pending = false;
+        await page.clock.fastForward(6000);
+
       }
       await page.getByText('Signed in as studio.', { exact: false }).waitFor();
       await page.getByLabel('Cloudflare discovery token').fill('test-private-credential');
@@ -285,14 +274,17 @@ export async function exerciseNative({ browser, origin, token, accessibility, ch
     await btn('Check deployment status').click();
     await link('Open Scheduler admin').waitFor();
     signedIn = false;
-    device = true;
     await btn('Check for updates').click();
-    await btn('Sign in to GitHub').click();
-    assert.equal(
-      await link('Approve GitHub access').getAttribute('href'),
-      'https://github.com/login/device',
-    );
-    await btn('I’ve approved GitHub access').click();
+    await btn('Sign in with GitHub').waitFor();
+    assert.equal(await page.getByLabel('GitHub setup token').isVisible(), false);
+    await page.getByText('Use a personal access token', { exact: true }).click();
+    const entry = page.getByLabel('GitHub setup token', { exact: true });
+    await entry.fill('github-invalid-fixture');
+    await entry.press('Enter');
+    await page.getByText('The token needs workflow permission.').waitFor();
+    assert.equal(await entry.inputValue(), '');
+    await entry.fill('github-setup-fixture');
+    await btn('Connect this GitHub account').click();
     await page.getByText('Signed in as studio.', { exact: true }).waitFor();
     await btn('Check repository').click();
     await page.getByRole('heading', { name: 'Up to date' }).waitFor();

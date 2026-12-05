@@ -1,4 +1,4 @@
-import { api, button, el, links, safeLink, task } from './ui.js';
+import { api, button, copyValue, el, links, safeLink, task } from './ui.js';
 
 const resultBox = () => el('div', { class: 'result', role: 'status', tabindex: '-1' });
 const option = (value, label = value) => el('option', { value }, label);
@@ -124,135 +124,103 @@ function githubTokenLink(createUrl) {
 }
 
 export function nativeGithubAccess(onIdentity) {
-  const call = (action, fields) => api('POST', 'provider', { action, ...fields });
+  const deviceUrl = 'https://github.com/login/device';
   const message = resultBox();
-  const token = el('input', {
-    type: 'password',
-    autocomplete: 'new-password',
-    autocapitalize: 'none',
-    spellcheck: 'false',
-    maxlength: 512,
-  });
+  const codeBox = el('div', { hidden: true });
+  const signIn = button('Sign in with GitHub', () => run('github-connect'));
+  const signup = safeLink('Create a GitHub account', 'https://github.com/signup');
+  const retry = button('Check approval', () => check(), true);
+  retry.hidden = true;
+  const token = el('input', { type: 'password', autocomplete: 'new-password', spellcheck: 'false', maxlength: 512 });
   const create = safeLink('Create a GitHub setup token', githubTokenSettings);
-  const revocation = el(
-    'details',
-    { class: 'help' },
-    el('summary', {}, 'What access am I granting?'),
-    notice(
-      'This classic token can update public repositories you can access and their workflows. The installer also reads your account, verified email and organization memberships.',
-    ),
-    notice(
-      'The installer keeps the token in memory until you quit. To switch accounts, reopen the installer and connect the intended account. You can revoke the token in GitHub after setup.',
-    ),
-    safeLink('Manage or revoke GitHub tokens', githubTokenSettings),
-  );
-  const verify = button('Connect this GitHub account', submit, true);
-  const entry = el(
-    'div',
-    { class: 'token-entry', hidden: true },
-    notice(
-      'Open GitHub, confirm you’re signed in to the account that should own this site, and create a classic token. The link selects the permissions. Choose a 7-day expiration, then copy the token.',
-    ),
-    create,
-    el('label', {}, 'GitHub setup token', token),
-    verify,
-  );
-  const begin = button('Sign in to GitHub', () => run('github-connect'), true);
-  const approved = button('I’ve approved GitHub access', () => run('github-status'), true);
-  const recheck = button('Check GitHub connection', () => run('github-status'), true);
-  const manual = button(
-    'Use a GitHub setup token instead',
-    () => {
-      entry.hidden = false;
-      manual.hidden = true;
-      token.focus();
-    },
-    true,
-  );
-  manual.hidden = true;
-  const element = el(
-    'div',
-    {},
-    safeLink('Create a GitHub account', 'https://github.com/signup'),
-    row(begin, approved, recheck, manual),
-    entry,
-    revocation,
-    message,
-  );
-  begin.hidden = true;
-  approved.hidden = true;
-  function submit() {
-    const value = token.value.trim();
-    token.value = '';
-    if (!value) {
-      message.textContent = 'Paste the token you just copied from GitHub.';
-      token.focus();
-      return;
-    }
-    return run('github-token', { githubToken: value });
+  const alternative = el('details', { class: 'help', hidden: true },
+    el('summary', {}, 'Use a personal access token'),
+    notice('For manual setup, choose a short expiration and the permissions selected on GitHub.'),
+    create, el('label', {}, 'GitHub setup token', token),
+    button('Connect this GitHub account', submit, true),
+    safeLink('Manage or revoke GitHub tokens', githubTokenSettings));
+  const element = el('div', {}, row(signIn, signup), codeBox, message, retry,
+    el('details', { class: 'help' }, el('summary', {}, 'What access am I granting?'),
+      notice('GitHub asks Dust Wave Installer for access to public repositories and workflows, your profile, email and organization memberships. This includes other public repositories you can manage.'),
+      notice('This sign-in lasts for the current installer session. You can revoke access on GitHub.'),
+      safeLink('Manage authorized GitHub apps', 'https://github.com/settings/applications')), alternative);
+  let generation = 0, timer, displayedCode;
+  function stopPolling() {
+    clearTimeout(timer);
+    window.removeEventListener('focus', check);
   }
-  token.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      submit();
-    }
-  });
-  let generation = 0;
+  function schedule(delay) {
+    stopPolling();
+    timer = setTimeout(check, Math.max(1000, delay || 5000));
+    window.addEventListener('focus', check, { once: true });
+  }
   async function apply(data, initiated, attempt) {
     if (attempt !== generation || !element.isConnected) return;
-    begin.hidden = true;
-    approved.hidden = true;
-    entry.hidden = true;
-    const createUrl = githubTokenLink(data.createUrl);
-    if (createUrl) create.href = createUrl;
-    manual.hidden = !createUrl || ['connected', 'token-required'].includes(data.status);
-    recheck.hidden = ['pending', 'signed-out', 'token-required'].includes(data.status);
-    message.replaceChildren();
-    if (data.status === 'connected' && data.login) {
+    const pending = data.status === 'pending';
+    const connected = data.status === 'connected';
+    signIn.hidden = pending || connected;
+    signup.hidden = connected;
+    retry.hidden = codeBox.hidden = !pending;
+    const url = githubTokenLink(data.createUrl);
+    alternative.hidden = !url || connected || pending;
+    if (url) create.href = url;
+    if (pending) {
+      if (data.verificationUrl !== deviceUrl || !/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(data.userCode))
+        throw Error('GitHub returned an unexpected approval page. Start sign-in again.');
+      if (data.userCode !== displayedCode) {
+        displayedCode = data.userCode;
+        codeBox.replaceChildren(copyValue('GitHub code', displayedCode), safeLink('Open GitHub again', deviceUrl));
+      }
+      const waiting = 'Enter this code on GitHub and approve Dust Wave Installer. Return here to continue.';
+      if (message.textContent !== waiting) message.textContent = waiting;
+      schedule(data.pollAfterMs);
+      // Tauri sends external HTTPS navigation to the system browser and keeps this window open.
+      if (initiated) window.location.assign(deviceUrl);
+      return;
+    }
+    stopPolling();
+    codeBox.replaceChildren();
+    displayedCode = undefined;
+    if (connected && data.login) {
+      token.value = '';
+      alternative.open = false;
       message.textContent = 'Signed in as ' + data.login + '.';
       if (onIdentity) await onIdentity(data.login);
-    } else if (data.status === 'token-required') {
-      if (!createUrl)
-        throw Error('Could not obtain the GitHub setup link. Check your connection again.');
-      entry.hidden = false;
-      message.textContent = 'Connect the GitHub account that will own this installation.';
-    } else if ((data.status === 'pending' || initiated) && (data.links?.length || data.url)) {
-      message.append(
-        notice(data.message || 'Approve access in your browser, then return here.'),
-        links(data.links || []),
-      );
-      if (data.url) message.append(safeLink('Continue on GitHub', data.url));
-      approved.hidden = false;
     } else {
-      begin.hidden = false;
-      message.textContent =
-        data.message || 'Sign in to the GitHub account that will own this site.';
+      message.textContent = data.message || 'Use the GitHub account that will own this installation.';
     }
   }
-  function run(action, fields = {}) {
-    const attempt = ++generation;
-    return task({
-      target: message,
-      progress:
-        action === 'github-token'
-          ? 'Verifying the token and account with GitHub…'
-          : 'Checking GitHub sign-in…',
-      run: async () => {
-        const data = await call(action, fields);
-        await apply(data, action === 'github-connect', attempt);
-      },
-    });
-  }
   async function check() {
+    stopPolling();
+    if (!element.isConnected) return;
     const attempt = ++generation;
     try {
-      await apply(await call('github-status'), false, attempt);
+      await apply(await api('POST', 'provider', { action: 'github-status' }), false, attempt);
     } catch (error) {
       if (attempt !== generation || !element.isConnected) return;
       message.textContent = error.message;
-      begin.hidden = false;
+      if (displayedCode) schedule(8000);
+      else signIn.hidden = false;
     }
   }
+  function run(action, fields = {}) {
+    stopPolling();
+    const attempt = ++generation;
+    return task({ target: message, progress: 'Connecting to GitHub…', run: async () => {
+      const data = await api('POST', 'provider', { action, ...fields });
+      await apply(data, action === 'github-connect', attempt);
+    } });
+  }
+  function submit() {
+    const value = token.value.trim();
+    token.value = '';
+    if (value) return run('github-token', { githubToken: value });
+    message.textContent = 'Enter your GitHub setup token.';
+    token.focus();
+  }
+  token.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') { event.preventDefault(); submit(); }
+  });
   return { element, check };
 }
 

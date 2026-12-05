@@ -88,6 +88,35 @@ export function button(label, fn, secondary = false) {
   );
 }
 
+export function copyValue(label, value) {
+  const text = String(value);
+  const code = el('code', {}, text);
+  const row = el('div', { class: 'copy-row' }, el('span', { class: 'fine' }, label), code);
+  if (navigator.clipboard)
+    row.append(
+      button(
+        'Copy ' + label.toLowerCase(),
+        async (event) => {
+          const control = event.currentTarget;
+          try {
+            await navigator.clipboard.writeText(text);
+            control.textContent = 'Copied';
+            control.setAttribute('aria-label', 'Copy ' + label.toLowerCase() + ' again');
+          } catch {
+            const range = document.createRange();
+            range.selectNodeContents(code);
+            const selection = document.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            control.textContent = 'Selected for copying';
+          }
+        },
+        true,
+      ),
+    );
+  return row;
+}
+
 export function readForm(form) {
   return Object.fromEntries(
     [...new FormData(form)].map(([key, value]) => [key, String(value).trim()]),
