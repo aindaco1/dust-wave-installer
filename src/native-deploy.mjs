@@ -154,7 +154,16 @@ export async function nativeDeployStatus(input, s, conn, deps = {}) {
     return report('failed', 'The installation stopped before verification. Check GitHub Actions, then deploy again.', s, job);
   }
   if (job.phase === 'dispatched') {
-    const run = await actions.run();
+    let run;
+    try {
+      run = await actions.run();
+    } catch (error) {
+      if (!error.runMismatch) throw error;
+      job.phase = 'failed';
+      await save();
+      await actions.clean();
+      return report('failed', error.message, s, job);
+    }
     if (!run && Date.now() - job.dispatched > 10 * 60_000) {
       job.phase = 'failed';
       await save();

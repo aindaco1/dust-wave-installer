@@ -15,8 +15,8 @@ function fixture(product, options = {}) {
   const missing=()=>{throw Object.assign(Error('missing'),{http:404});};
   const base='repos/Studios/site';
   const job=()=>state.data.nativeRun;
-  function run(){ return {id:291,head_sha:head,path:'.github/workflows/dust-wave-setup.yml',event:'workflow_dispatch',
-    display_title:'Install Worker '+job().tag,head_repository:{id:93},run_attempt:1,status:config.runStatus,conclusion:config.outcome}; }
+  function run(){ return {id:291,head_sha:head,path:config.qualifiedPath?'Studios/site/.github/workflows/dust-wave-setup.yml@'+job().tag:'.github/workflows/dust-wave-setup.yml',event:'workflow_dispatch',
+    display_title:'Install Worker '+job().tag,head_repository:{id:93},run_attempt:config.rerun?2:1,status:config.runStatus,conclusion:config.outcome}; }
   const client=async (url,method='GET',body)=>{
     assert(url.startsWith(base));
     const path=url.slice(base.length);
@@ -96,7 +96,7 @@ for(const p of ['scheduler','pool','portfolio','store']){
   });
 }
 test('an interrupted dispatch recovers by exact run metadata without a second dispatch',async()=>{
-  const f=fixture('scheduler',{lost:true});
+  const f=fixture('scheduler',{lost:true,qualifiedPath:true});
   await f.start();assert.equal(f.state.data.nativeRun.runId,undefined);
   assert.equal((await f.start()).runUrl,'https://github.com/Studios/site/actions/runs/291');
   assert.equal(f.calls.filter(c=>c.path.endsWith('/dispatches')).length,1);
@@ -121,6 +121,10 @@ test('failed runs revoke secrets and explicit retries use a different protected 
   const original=f.state.data.nativeRun.tag; f.config.runStatus='completed';f.config.outcome='failure';
   assert.equal((await f.check()).status,'failed');assert.equal(f.envs.size,0);
   assert.equal((await f.start()).status,'building');assert.notEqual(f.state.data.nativeRun.tag,original);
+});
+test('an unexpected rerun removes temporary credentials before returning to setup',async()=>{
+  const f=fixture('scheduler');await f.start();f.config.rerun=true;
+  assert.equal((await f.check()).status,'failed');assert.equal(f.envs.size,0);assert.equal(f.state.data.deployed,undefined);
 });
 test('release workflow only dispatches pinned code and exposes credentials to its deploy step',async()=>{
   for(const p of ['scheduler','pool','portfolio','store']){

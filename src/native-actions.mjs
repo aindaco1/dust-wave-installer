@@ -32,6 +32,9 @@ export function setupActions(settings, job, client, save, setSecret = ghSecret) 
       Array.isArray(rule.rules) && ruleTypes.every(type => rule.rules.some(r => r.type === type)) &&
       Array.isArray(rule.bypass_actors) && rule.bypass_actors.length === 0;
   }
+  function mismatchedRun(message) {
+    return Object.assign(Error(message), { runMismatch: true });
+  }
   async function verifyProtection() {
     const rule = await client(base + '/rulesets/' + job.ruleId);
     const locked = await client(tagPath);
@@ -86,18 +89,21 @@ export function setupActions(settings, job, client, save, setSecret = ghSecret) 
     },
     async run() {
       function matches(run) {
-        return run.head_sha === job.head && run.path === setupFile && run.event === 'workflow_dispatch' &&
+        const [location, revision] = String(run.path).split('@');
+        const pathMatches = location === setupFile || location.toLowerCase() === (slug + '/' + setupFile).toLowerCase();
+        const refMatches = !revision || [tag, ref, job.head, 'main', 'refs/heads/main'].includes(revision);
+        return run.head_sha === job.head && pathMatches && refMatches && run.event === 'workflow_dispatch' &&
           run.display_title === 'Install Worker ' + tag && run.head_repository?.id === job.repoId &&
           run.run_attempt === 1 && Number.isSafeInteger(run.id);
       }
       if (job.runId) {
         const run = await client(base + '/actions/runs/' + job.runId);
-        if (run.id !== job.runId || !matches(run)) throw Error('The GitHub run does not match the recorded installation. Check Actions.');
+        if (run.id !== job.runId || !matches(run)) throw mismatchedRun('The GitHub run does not match the recorded installation. Check Actions.');
         return run;
       }
       const list = await client(workflow + '/runs?event=workflow_dispatch&head_sha=' + job.head + '&per_page=100');
       const rows = list.workflow_runs.filter(matches);
-      if (rows.length > 1) throw Error('Several runs used this installation tag. Check Actions before continuing.');
+      if (rows.length > 1) throw mismatchedRun('Several runs used this installation tag. Check Actions before continuing.');
       if (rows.length === 1) { job.runId = rows[0].id; await save(); }
       return rows[0];
     },
