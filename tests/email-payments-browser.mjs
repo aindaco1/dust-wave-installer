@@ -1,8 +1,18 @@
 import assert from 'node:assert/strict';
 
 const record = { type: 'TXT', name: 'resend._domainkey', value: 'public-test-dkim' };
+let approvals = 0;
 export function emailPaymentsFixture(data) {
   switch (data.action) {
+    case 'resend-connect':
+      approvals++;
+      return {
+        status: 'pending',
+        url: 'https://api.resend.com/oauth/authorize?state=fixture',
+        message: 'Waiting for Resend.',
+      };
+    case 'resend-status':
+      return approvals ? { status: 'connected', message: 'Resend connected.' } : { status: 'idle' };
     case 'email-domains':
       return {
         domains: [
@@ -74,13 +84,28 @@ export async function exerciseResend(page, calls, accessibility) {
     deploy = section(page, 'deploy');
   const from = label(test, 'Sender email address'),
     secret = label(email, 'Resend setup key (if using a key)');
+  await page
+    .context()
+    .route('https://api.resend.com/oauth/authorize?state=fixture', (r) =>
+      r.fulfill({ status: 200, contentType: 'text/html', body: 'Resend approval fixture' }),
+    );
   await open(connect);
+  const firstPopup = page.waitForEvent('popup');
   await button(connect, 'Connect Resend').click();
+  const providerPage = await firstPopup;
+  await providerPage.waitForURL('https://api.resend.com/oauth/authorize?state=fixture');
+  assert.equal(await providerPage.evaluate(() => window.opener), null);
+  await providerPage.close();
   assert.equal(
     await connect.getByRole('link', { name: 'Authorize in Resend' }).getAttribute('href'),
-    'https://resend.com/oauth/authorize?state=fixture',
+    'https://api.resend.com/oauth/authorize?state=fixture',
   );
-  await button(connect, 'Find sending domains').click();
+  await label(connect, 'Domains in this Resend team').waitFor();
+  assert.equal(await from.inputValue(), 'hello@other.example');
+  assert.equal(await label(deploy, 'Sender email address').inputValue(), 'hello@other.example');
+  assert.equal(last(calls, 'email-domain'), undefined);
+  assert.equal(last(calls, 'email-dns'), undefined);
+  assert.equal(last(calls, 'email-test'), undefined);
   await label(connect, 'Domains in this Resend team').selectOption('example.com');
   await button(connect, 'Use this sending domain').click();
   assert.equal(await label(email, 'Sending domain').inputValue(), 'example.com');
@@ -130,7 +155,12 @@ export async function exerciseResend(page, calls, accessibility) {
   await button(test, 'Check test email delivery').click();
   await test.getByText('Resend reports the latest delivery event as delivered.').waitFor();
   assert.equal(last(calls, 'email-test-status').emailFrom, undefined);
+  const nextPopup = page.waitForEvent('popup');
   await button(connect, 'Connect Resend').click();
+  const retryPage = await nextPopup;
+  await retryPage.waitForURL('https://api.resend.com/oauth/authorize?state=fixture');
+  await retryPage.close();
+  await page.bringToFront();
   await connect.getByRole('link', { name: 'Authorize in Resend' }).waitFor();
   await apply.click();
   await dns.getByText(needsReview).waitFor();
@@ -143,6 +173,9 @@ export async function exerciseResend(page, calls, accessibility) {
     false,
   );
   await from.fill('studio@example.com');
+  await label(connect, 'Domains in this Resend team').waitFor();
+  assert.equal(await from.inputValue(), 'studio@example.com');
+  assert.equal(await label(email, 'Sending domain').inputValue(), 'example.com');
   await secret.fill('re_managementfixture');
   await open(deploy);
   await deploy.getByText('Resend keys for deployment', { exact: true }).click();
@@ -204,5 +237,107 @@ export async function exerciseStripe(page, calls, accessibility) {
     await webhook.getByRole('link', { name: 'Open sandbox endpoint' }).getAttribute('href'),
     'https://dashboard.stripe.com/test/webhooks/we_fixture',
   );
+  await sandbox.getByText('Import both sandbox keys together', { exact: true }).click();
+  const file = sandbox.getByLabel('Choose Stripe sandbox key file');
+  const before = calls.filter((call) => call.data.action === 'stripe-sandbox').length;
+  await file.setInputFiles({
+    name: 'stripe.env',
+    mimeType: 'text/plain',
+    buffer: Buffer.from(
+      [
+        'STRIPE_SECRET_KEY=rk_test_imported',
+        'STRIPE_PUBLISHABLE_KEY=pk_test_imported',
+        'STRIPE_ACCOUNT_ID=acct_testfixture',
+        'OTHER_SERVICE=neveruploaded',
+      ].join('\n'),
+    ),
+  });
+  await sandbox.getByText(/Both keys are filled in/).waitFor();
+  assert.equal(await label(deploy, 'Stripe test secret key').inputValue(), 'rk_test_imported');
+  assert.equal(calls.filter((call) => call.data.action === 'stripe-sandbox').length, before);
+  await button(sandbox, 'Check Stripe sandbox').click();
+  await sandbox.getByText('acct_testfixture', { exact: true }).waitFor();
+  assert.equal(last(calls, 'stripe-sandbox').expectedStripeAccount, 'acct_testfixture');
+  assert(!JSON.stringify(last(calls, 'stripe-sandbox')).includes('neveruploaded'));
+  const paste = sandbox.getByLabel('Paste both Stripe sandbox keys', { exact: true });
+  await paste.evaluate((node) => {
+    const transfer = new DataTransfer();
+    transfer.setData('text/plain', 'sk_live_wrong pk_live_wrong');
+    node.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }),
+    );
+  });
+  await sandbox.getByText(/includes a live Stripe key/).waitFor();
+  assert.equal(await label(deploy, 'Stripe test secret key').inputValue(), 'rk_test_imported');
+  await paste.evaluate((node) => {
+    const transfer = new DataTransfer();
+    transfer.setData('text/plain', 'pk_test_paste\nrk_test_paste');
+    node.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }),
+    );
+  });
+  assert.equal(await label(deploy, 'Stripe test secret key').inputValue(), 'rk_test_paste');
+  assert.equal(await paste.inputValue(), '');
   await accessibility('guided Stripe setup');
+}
+
+export async function nativeResendApproval(page) {
+  const base = 'https://api.resend.com/oauth/authorize?state=';
+  let attempt = 0,
+    opened = 0,
+    status = 'idle',
+    lists = 0;
+  await page.route(base + '*', async (route) => {
+    opened++;
+    await route.fulfill({ status: 204 });
+  });
+  function respond(action) {
+    if (action === 'resend-connect') {
+      ++attempt;
+      status = 'pending';
+      return {
+        status,
+        url: attempt === 1 ? 'https://example.org/oauth/authorize?state=bad' : base + attempt,
+      };
+    }
+    if (action === 'resend-status') return { status, message: 'Resend status: ' + status };
+    if (action === 'email-domains') {
+      assert.equal(status, 'connected');
+      lists++;
+      return {
+        domains: [
+          { name: 'one.example', status: 'verified' },
+          { name: 'two.example', status: 'verified' },
+        ],
+      };
+    }
+    throw Error('Unexpected Resend request ' + action);
+  }
+  async function exercise() {
+    const card = section(page, 'email-domains');
+    await open(card);
+    const connect = () => button(card, 'Connect Resend').click();
+    await connect();
+    await card.getByText('Resend returned an unexpected approval link. Connect again.').waitFor();
+    assert.equal(opened, 0);
+    for (const [index, next] of ['denied', 'expired', 'connected'].entries()) {
+      await connect();
+      await card.getByRole('link', { name: 'Authorize in Resend' }).waitFor();
+      status = next;
+      await page.clock.fastForward(3500);
+      await card.getByText('Resend status: ' + next, { exact: true }).waitFor();
+      assert.equal(opened, index + 1);
+      if (next !== 'connected') assert.equal(lists, 0);
+    }
+    const choices = label(card, 'Domains in this Resend team');
+    await choices.waitFor();
+    assert.equal(await choices.inputValue(), '');
+    const from = label(section(page, 'deploy'), 'Sender email address');
+    assert.equal(await from.inputValue(), '');
+    await choices.selectOption('two.example');
+    await button(card, 'Use this sending domain').click();
+    assert.equal(await from.inputValue(), 'hello@two.example');
+    assert.equal(lists, 1);
+  }
+  return { respond, exercise };
 }

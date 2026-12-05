@@ -377,3 +377,15 @@ test('preserves an existing Worker signing secret after an unrelated deployment'
   );
   assert.deepEqual(worker.saved, []);
 });
+
+test('an imported sandbox ID must match the server credential before lookup or saving', async t => {
+  const calls = stripe(t, [account, { ...account, business_profile: { name: 'Sample Studio' } }, page()]);
+  const state = owner();
+  await assert.rejects(checkStripeSandbox({...input,expectedStripeAccount:'acct_other'},project,state),/different Stripe account/);
+  assert.equal(state.data.stripeAccount,undefined);
+  assert.deepEqual(calls.map(row=>row.path),['/v1/account']);
+  const checked = await checkStripeSandbox({...input,expectedStripeAccount:account.id},project,state);
+  assert.match(checked.message,/Sample Studio/);
+  assert.equal(state.data.stripeAccount,account.id);
+  assert.doesNotMatch(JSON.stringify([checked,state.data]),/private@example|sk_test_/);
+});

@@ -1,4 +1,4 @@
-import { button, el } from './ui.js';
+import { api, button, el, isBusy, safeLink } from './ui.js';
 
 const domainsUrl = 'https://resend.com/domains';
 const setupKey = {
@@ -32,10 +32,54 @@ const domain = {
 };
 const domainAction = (id, label, progress) => ({ id, label, progress });
 
-export function emailSetup(settings, { cfAccount, cfToken }) {
+export function emailSetup(settings, { cfAccount, cfToken, native = false }) {
   const recipient = settings.adminEmail;
   let review = null,
     suggestedSender = '';
+  let domainEdited = false,
+    senderEdited = false,
+    timer,
+    popup,
+    generation = 0;
+  const observe = (action, fields = {}) =>
+    api('POST', 'provider', { ...settings, action, ...fields });
+  function stop() {
+    clearTimeout(timer);
+    generation++;
+  }
+  function closeBlank() {
+    if (popup) {
+      try {
+        if (popup.location.href === 'about:blank') popup.close();
+      } catch {}
+      popup = null;
+    }
+  }
+  function approvalLink(url) {
+    const link = safeLink('Authorize in Resend', url);
+    if (
+      !link ||
+      link.origin !== 'https://api.resend.com' ||
+      link.pathname !== '/oauth/authorize' ||
+      !new URL(link.href).searchParams.has('state')
+    ) {
+      closeBlank();
+      throw Error('Resend returned an unexpected approval link. Connect again.');
+    }
+    return link;
+  }
+  function authorize(url) {
+    const link = approvalLink(url);
+    try {
+      if (native) window.location.assign(link.href);
+      else if (popup && !popup.closed) popup.location.replace(link.href);
+    } catch {
+      // The approval link remains available when the host blocks automatic navigation.
+      closeBlank();
+    }
+    popup = null;
+    return link;
+  }
   const host = new URL(settings.siteUrl).hostname;
   const suggestedDomain = /\.(?:github\.io|workers\.dev|pages\.dev)$/.test(host)
     ? ''
@@ -45,13 +89,26 @@ export function emailSetup(settings, { cfAccount, cfToken }) {
       title: 'Connect Resend',
       text: 'Resend delivers your app’s email. Create a Resend account or sign in to the team that will own its sending domain.',
       steps: [
-        'Choose Connect Resend, open the approval link, and authorize setup in Resend.',
-        'Return here and choose Find sending domains to see domains already on your team. You can also add your first domain in the next step.',
+        'Choose Connect Resend and approve access for the team that owns your sending domain. If the browser stays here, use the approval link.',
+        'Return here. The installer will find your sending domains and suggest a sender when one verified domain is available.',
       ],
       links: [
         { label: 'Create a Resend account', url: 'https://resend.com/signup' },
         { label: 'Open Resend API keys', url: 'https://resend.com/api-keys' },
       ],
+      help: el(
+        'details',
+        { class: 'help' },
+        el('summary', {}, 'Why does Resend ask for full access?'),
+        el(
+          'p',
+          {},
+          'Resend requires full access to list and verify team domains or create a sending-only key for your app. You approve any DNS changes or test messages separately. You can revoke the installer in your Resend team settings.',
+        ),
+      ),
+      onError: (action) => {
+        if (action === 'resend-connect') closeBlank();
+      },
       connect: domainAction(
         'resend-connect',
         'Connect Resend',
@@ -143,6 +200,11 @@ export function emailSetup(settings, { cfAccount, cfToken }) {
   ];
   function changed(source, panels) {
     if (source.name === 'domain' || source.name === 'resendSetupKey') {
+      if (source.name === 'domain') domainEdited = true;
+      if (source.name === 'resendSetupKey') {
+        stop();
+        if (!domainEdited) setFields(panels, 'domain', '');
+      }
       review = null;
       if (
         suggestedSender &&
@@ -163,31 +225,160 @@ export function emailSetup(settings, { cfAccount, cfToken }) {
           result.replaceChildren();
       }
     }
-    if (source.name === 'emailFrom') suggestedSender = '';
+    if (source.name === 'emailFrom') {
+      senderEdited = true;
+      suggestedSender = '';
+    }
   }
   function start(action, panels) {
     if (['resend-connect', 'email-domain', 'email-verify', 'email-status'].includes(action))
       review = null;
     if (action === 'resend-connect') {
       setFields(panels, 'resendSetupKey', '', true);
+      if (!domainEdited) setFields(panels, 'domain', '');
+      stop();
+      closeBlank();
+      if (!native) {
+        try {
+          popup = window.open('about:blank', '_blank');
+          if (popup) {
+            popup.opener = null;
+            popup.document.title = 'Connecting to Resend';
+            popup.document.body.textContent = 'Opening Resend for approval…';
+          }
+        } catch {
+          closeBlank();
+        }
+      }
       panels.querySelector('[data-provider="email-domains"] .result')?.replaceChildren();
     }
   }
+  function suggest(panels, name) {
+    const from = panels.querySelector('input[name="emailFrom"]');
+    if (!from || senderEdited || (from.value && from.value !== suggestedSender)) return '';
+    suggestedSender = 'hello@' + name;
+    setFields(panels, 'emailFrom', suggestedSender);
+    return (
+      'Your suggested sender is ' +
+      suggestedSender +
+      '. You can edit it under Sender and test email.'
+    );
+  }
+  function watch(panels, first, approval) {
+    stop();
+    const attempt = generation;
+    const card = panels.querySelector('[data-provider="email-domains"]');
+    const badge = card.querySelector('.last-action');
+    const area = card.querySelector('.result');
+    const active = () => attempt === generation && panels.isConnected;
+    const later = (delay) => {
+      timer = setTimeout(() => {
+        if (active()) {
+          if (isBusy()) later(1500);
+          else update();
+        }
+      }, delay);
+    };
+    let loading = false,
+      lastStatus;
+    async function update(data) {
+      if (loading) return;
+      loading = true;
+      try {
+        data ||= await observe('resend-status');
+        if (!active() || !data.status || data.status === 'idle') return;
+        if (data.status === 'pending' && lastStatus === 'pending' && area.contains(approval)) {
+          later(3000);
+          return;
+        }
+        const hadFocus = area.contains(document.activeElement);
+        badge.textContent = data.status;
+        badge.classList.toggle('follow-up', data.status !== 'connected');
+        const next = [el('p', {}, data.message || 'Resend connection checked.')];
+        if (data.status === 'pending') {
+          if (data.url && !approval) approval = approvalLink(data.url);
+          if (approval) next.push(approval);
+          next.push(
+            button(
+              'Check Resend approval',
+              () => {
+                clearTimeout(timer);
+                update();
+              },
+              true,
+            ),
+          );
+          later(3000);
+        } else if (data.status === 'connected') {
+          const list = await observe('email-domains');
+          if (!active()) return;
+          next.push(result('email-domains', list, {}, panels));
+          if (Number.isFinite(data.expiresAt))
+            later(Math.max(1500, data.expiresAt - Date.now() + 100));
+        }
+        area.replaceChildren(...next.filter(Boolean));
+        lastStatus = data.status;
+        if (hadFocus && document.activeElement === document.body)
+          area.focus({ preventScroll: true });
+      } catch (error) {
+        if (!active()) return;
+        lastStatus = undefined;
+        badge.textContent = 'Check connection';
+        badge.classList.add('follow-up');
+        area.replaceChildren(
+          el('p', {}, error.message),
+          button('Check Resend approval', () => update(), true),
+        );
+        if (approval) area.append(approval);
+      } finally {
+        loading = false;
+      }
+    }
+    update(first);
+  }
+  function attach(panels) {
+    const card = panels.querySelector('[data-provider="email-domains"]');
+    card.addEventListener('toggle', () => {
+      if (card.open && generation === 0) watch(panels);
+    });
+  }
   function result(action, data, values, panels) {
+    if (action === 'resend-connect') {
+      const approval = authorize(data.url);
+      watch(panels, data, approval);
+      return;
+    }
     if (action === 'email-domains') {
       const domains = data.domains || [];
       if (!domains.length)
         return el('p', {}, 'Enter a domain you own in Email sending domain to add it to Resend.');
+      const chosen = panels.querySelector('input[name="domain"]').value.trim().toLowerCase();
+      const verified = domains.filter((d) => d.status === 'verified');
+      const candidate =
+        verified.find((d) => d.name === chosen) ||
+        (!domainEdited && verified.length === 1 ? verified[0] : null);
+      let suggested;
+      if (candidate) {
+        setFields(panels, 'domain', candidate.name);
+        suggested = suggest(panels, candidate.name);
+      }
       const picker = el(
         'select',
         { id: 'resend-domains' },
+        !candidate && !chosen && verified.length > 1
+          ? el('option', { value: '' }, 'Choose a sending domain')
+          : null,
         domains.map((item) =>
           el('option', { value: item.name }, item.name + (item.status ? ' · ' + item.status : '')),
         ),
       );
+      const selection = el('p', { hidden: !suggested }, suggested || '');
+      if (candidate) picker.value = candidate.name;
+      else if (domains.some((d) => d.name === chosen)) picker.value = chosen;
       return el(
         'div',
         { class: 'spaced' },
+        selection,
         el('label', { for: picker.id }, 'Domains in this Resend team'),
         picker,
         el(
@@ -196,10 +387,26 @@ export function emailSetup(settings, { cfAccount, cfToken }) {
           button(
             'Use this sending domain',
             () => {
+              if (!picker.value) {
+                picker.focus();
+                return;
+              }
               setFields(panels, 'domain', picker.value, true);
-              const next = panels.querySelector('[data-provider="email-domain"]');
+              const isVerified = verified.some((d) => d.name === picker.value);
+              selection.hidden = false;
+              selection.textContent = isVerified
+                ? suggest(panels, picker.value) ||
+                  'Selected ' + picker.value + '. Review your sender email address below.'
+                : 'Verify ' +
+                  picker.value +
+                  ' in Email sending domain before using it as a sender.';
+              const next = panels.querySelector(
+                '[data-provider="' + (isVerified ? 'email-test' : 'email-domain') + '"]',
+              );
               next.open = true;
-              next.querySelector('input[name="domain"]').focus();
+              next
+                .querySelector('input[name="' + (isVerified ? 'emailFrom' : 'domain') + '"]')
+                .focus();
             },
             true,
           ),
@@ -213,26 +420,21 @@ export function emailSetup(settings, { cfAccount, cfToken }) {
         ? { domain: name, id: data.reviewId }
         : null;
     if (data.status === 'verified' && data.sendingEnabled === true) {
-      const input = panels.querySelector('input[name="emailFrom"]');
-      if (input && (!input.value || input.value === suggestedSender)) {
-        suggestedSender = 'hello@' + name;
-        setFields(panels, 'emailFrom', suggestedSender);
-        return el(
-          'p',
-          {},
-          'Your suggested sender is ' +
-            suggestedSender +
-            '. You can edit it under Sender and test email.',
-        );
-      }
+      const suggestion = suggest(panels, name);
+      if (suggestion) return el('p', {}, suggestion);
     }
   }
   function finish(panels) {
+    stop();
     review = null;
     setFields(panels, 'resendSetupKey', '');
     setFields(panels, 'resendKey', '');
+    const card = panels.querySelector('[data-provider="email-domains"]');
+    card.querySelector('.last-action').textContent = '';
+    card.querySelector('.result').textContent =
+      'Connect Resend again if you need to change or check a sending domain.';
   }
-  return { definitions, changed, start, result, finish, from, sendingKey, setupKey };
+  return { definitions, changed, start, result, finish, attach, from, sendingKey, setupKey };
 }
 
 function setFields(panels, name, value, notify = false) {

@@ -154,7 +154,7 @@ export async function provider(
   {
     project = localProject, native = false, deployStatus,
     resendKey,
-    connectResend,
+    connectResend, resendStatus,
     connectGithub, githubStatus, githubToken,
     githubManifest,
     deploy,
@@ -177,11 +177,13 @@ export async function provider(
   if (action === 'setup-tools') return localTools(input.product);
   if (action === 'github-owners') return githubOwners();
   if (action === 'github-repo-check') return githubRepoCheck(input);
+  if (action === 'setup-cloudflare-status') return connectCloudflare(null, null, { approvalId: input.approvalId || '' });
   if (action === 'setup-cloudflare-connect')
     return connectCloudflare(
       null,
       input.cloudflareToken &&
         credential(input.cloudflareToken, 'your Cloudflare setup token'),
+      { product: input.product },
     );
   if (
     action === 'setup-cloudflare-domains' ||
@@ -194,18 +196,20 @@ export async function provider(
     });
     return action === 'setup-cloudflare-domains'
       ? cloudflareDomains(c)
-      : checkHosting(hostingSettings(input), c, workerSettings);
+      : checkHosting(hostingSettings(input), c, workerSettings, native && session.browserApproval);
   }
   const { s, dir } = await project(input);
   if (['google-projects', 'google-calendar-status', 'google-calendar-enable'].includes(action))
     return googleCalendar(input, s);
   if (action === 'github-repo-settings') return checkPublishedRepository(s);
+  if (action === 'cloudflare-status') return connectCloudflare(s, null, { approvalId: input.approvalId || '' });
   if (action === 'cloudflare-connect')
     return connectCloudflare(s, input.cloudflareToken && credential(input.cloudflareToken, 'your Cloudflare setup token'));
   if (!input.cloudflareToken)
     input = { ...input, cloudflareToken: cloudflareKey?.(s, input.accountId) };
   if (action === 'github-manifest') return githubManifest(s);
   if (action === 'resend-connect') return connectResend(s);
+  if (action === 'resend-status') return resendStatus(s);
   if (['pages', 'workflow-access', 'pages-dns'].includes(action)) {
     const slug = s.owner + '/' + s.repo,
       repositoryPath = 'repos/' + slug;

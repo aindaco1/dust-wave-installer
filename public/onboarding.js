@@ -460,6 +460,83 @@ export function cloudflareTokenHelp(product) {
   );
 }
 
+export function nativeCloudflareAccess(settings, connected, reset = () => {}) {
+  const setup = !settings.repo;
+  const action = setup ? 'setup-cloudflare' : 'cloudflare';
+  const status = resultBox(), prompt = el('div');
+  const signIn = button('Sign in with Cloudflare', start);
+  const again = button('Check approval', poll, true);
+  again.hidden = true;
+  const element = el('div', {}, row(signIn), status, prompt, again);
+  let timer, generation = 0, approvalId, opened = false, checking = false;
+  function stop() {
+    ++generation;
+    clearTimeout(timer);
+    window.removeEventListener('focus', poll);
+    approvalId = undefined;
+    checking = opened = false;
+    signIn.disabled = false;
+    again.hidden = true;
+    prompt.replaceChildren();
+    status.textContent = '';
+  }
+  async function update(data, current) {
+    if (!element.isConnected || current !== generation) return;
+    if (!data.pendingApproval) {
+      stop();
+      try { await connected(data); } catch (error) { status.textContent = error.message; }
+      return;
+    }
+    if (!data.approvalId) throw Error('Start Cloudflare sign-in again.');
+    approvalId = data.approvalId;
+    again.hidden = false;
+    timer = setTimeout(poll, 3500);
+    window.addEventListener('focus', poll, { once: true });
+    if (data.verificationUrl && !opened) {
+      if (!['https://dash.cloudflare.com/oauth2/device', 'https://dash.cloudflare.com/oauth2/device/verify'].includes(data.verificationUrl) ||
+          !/^[A-Z0-9-]{4,24}$/i.test(data.userCode))
+        throw Error('Cloudflare returned an unexpected approval page. Sign in again.');
+      const approval = new URL(data.verificationUrl);
+      approval.searchParams.set('user_code', data.userCode);
+      opened = true;
+      prompt.replaceChildren(copyValue('Cloudflare code', data.userCode),
+        safeLink('Open Cloudflare again', approval.href));
+      status.textContent = 'Confirm the matching code and approve Cloudflare Wrangler in your browser. The installer will continue automatically.';
+      window.location.assign(approval.href);
+    }
+  }
+  async function poll() {
+    if (!approvalId || checking) return;
+    if (!element.isConnected) { stop(); return; }
+    clearTimeout(timer);
+    window.removeEventListener('focus', poll);
+    checking = true;
+    const current = generation;
+    try {
+      const data = await api('POST', 'provider', { ...settings, action: action + '-status', approvalId });
+      await update(data, current);
+    } catch (error) {
+      if (current === generation) { stop(); status.textContent = error.message; }
+    } finally {
+      if (current === generation) checking = false;
+    }
+  }
+  async function start() {
+    stop();
+    reset();
+    const current = generation;
+    signIn.disabled = true;
+    status.textContent = 'Opening Cloudflare sign-in…';
+    try {
+      const data = await api('POST', 'provider', { ...settings, action: action + '-connect' });
+      await update(data, current);
+    } catch (error) {
+      if (element.isConnected && current === generation) { stop(); status.textContent = error.message; }
+    }
+  }
+  return { element, stop };
+}
+
 export function cloudflareGuide(product, state, read, apply, fields, options = {}) {
   const hosted = options.hosted;
   const staticSite = product !== 'scheduler';
@@ -782,42 +859,45 @@ export function cloudflareGuide(product, state, read, apply, fields, options = {
     autocomplete: 'new-password',
     spellcheck: 'false',
   });
+  const clearAccount = () => {
+    state.accountId = '';
+    state.discovery = null;
+    state.accounts = [];
+    state.address = null;
+    region.replaceChildren();
+    accountChoices();
+    renderAddress();
+  };
+  async function foundAccounts(data) {
+    state.accounts = data.accounts || [];
+    accountChoices();
+    if (hosted && state.accounts.length === 1) {
+      await loadDomains(state.accounts[0].id);
+      return;
+    }
+    region.textContent = state.accounts.length
+      ? 'Choose the Cloudflare account for your installation.'
+      : 'No accounts were returned. Check your Cloudflare access or enter addresses below.';
+  }
+  const access = options.native ? nativeCloudflareAccess({ product }, foundAccounts, clearAccount) : null;
   function connect(useKey) {
     if (useKey && !token.value.trim()) {
       token.focus();
       region.textContent = 'Enter your scoped setup token first.';
       return;
     }
-    const input = useKey ? { cloudflareToken: token.value.trim() } : {};
+    access?.stop();
+    const input = useKey ? { cloudflareToken: token.value.trim() } : { product };
     token.value = '';
-    state.accountId = '';
-    state.discovery = null;
-    state.accounts = [];
-    state.address = null;
-    accountChoices();
-    renderAddress();
-    return request(
-      region,
-      'setup-cloudflare-connect',
-      input,
-      'Connecting to Cloudflare. Complete any approval in the browser…',
-      async (data) => {
+    clearAccount();
+    return request(region, 'setup-cloudflare-connect', input,
+      'Connecting to Cloudflare. Complete any approval in the browser…', async (data) => {
         if (data.pendingApproval) {
           region.append(row(button('Check Cloudflare approval', () => connect(false), true)));
           return;
         }
-        state.accounts = data.accounts || [];
-        accountChoices();
-        if (hosted && state.accounts.length === 1) {
-          await loadDomains(state.accounts[0].id);
-          return;
-        }
-        if (!data.message)
-          region.textContent = state.accounts.length
-            ? 'Choose the Cloudflare account for your installation.'
-            : 'No accounts were returned. Check your Cloudflare access or enter addresses below.';
-      },
-    );
+        await foundAccounts(data);
+      });
   }
   const tokenEntry = el(
     'div',
@@ -835,7 +915,7 @@ export function cloudflareGuide(product, state, read, apply, fields, options = {
     ),
     options.native ? cloudflareTokenHelp(product) : null,
     row(
-      button(options.native ? 'Connect Cloudflare' : 'Use scoped token', () => connect(true), true),
+      button('Use scoped token', () => connect(true), true),
     ),
   );
   const section = el(
@@ -849,10 +929,8 @@ export function cloudflareGuide(product, state, read, apply, fields, options = {
     ),
     safeLink('Create a Cloudflare account', 'https://dash.cloudflare.com/sign-up'),
     hosted ? null : fields.workerName,
-    options.native ? null : row(button('Connect Cloudflare', () => connect(false), true)),
-    options.native
-      ? tokenEntry
-      : el(
+    access ? access.element : row(button('Connect Cloudflare', () => connect(false), true)),
+    el(
           'details',
           { class: 'help' },
           el('summary', {}, 'Connect with a scoped token'),

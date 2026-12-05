@@ -1,5 +1,6 @@
+import { stripeCredentialImport } from './stripe-credentials.js';
 import { copyValue, api, button, el, field, links, readForm, task } from './ui.js';
-import { cloudflareTokenHelp, nativeGithubAccess } from './onboarding.js';
+import { cloudflareTokenHelp, nativeCloudflareAccess, nativeGithubAccess } from './onboarding.js';
 import { emailSetup } from './email-setup.js';
 import { googleCalendarPanel } from './google-calendar.js';
 
@@ -125,7 +126,10 @@ function panel(settings, definition, { onResult, onStart, panels }) {
       progress: action.progress,
       run: async () => {
         definition.check?.(values, action);
-        const data = await api('POST', 'provider', { ...settings, ...values, action: action.id });
+        const data = await api('POST', 'provider', { ...settings, ...values, action: action.id }).catch(error => {
+          definition.onError?.(action.id);
+          throw error;
+        });
         if (data.url || data.pendingApproval) lastAction.textContent = 'Continue approval';
         else if (data.status) {
           lastAction.textContent = String(data.status).replace(/[-_]/g, ' ');
@@ -153,13 +157,11 @@ function panel(settings, definition, { onResult, onStart, panels }) {
           if (records) result.append(records);
           result.append(links(data.links || []));
         }
-        if (data.url) {
+        if (data.url && action.id !== 'resend-connect') {
           const label =
             action.id === 'github-manifest'
               ? 'Approve publishing on GitHub'
-              : action.id === 'resend-connect'
-                ? 'Authorize in Resend'
-                : 'Open provider';
+              : 'Open provider';
           result.append(links([link(label, data.url)]));
         }
         const followup = onResult?.(action.id, data, values);
@@ -211,8 +213,10 @@ export function providerSetup(
     encodeURIComponent(settings.repo);
   const isScheduler = settings.product === 'scheduler';
   const commerce = ['store', 'pool'].includes(settings.product);
+  const panels = el('div', { class: 'panel providers' });
+  const stripeImport = commerce ? stripeCredentialImport(panels, el) : null;
   const usesPages = !isScheduler;
-  const email = emailSetup(settings, { cfAccount, cfToken });
+  const email = emailSetup(settings, { cfAccount, cfToken, native });
   const definitions = [
     {
       title: 'GitHub connection',
@@ -244,7 +248,7 @@ export function providerSetup(
       title: 'Cloudflare account',
       help: native ? cloudflareTokenHelp(settings.product) : null,
       text: native
-        ? 'Create a setup token in Cloudflare, paste it here, then choose Connect using a scoped token. A previously connected account can be checked by its account ID.'
+        ? 'Approve access in your browser. The installer finds the Cloudflare accounts you can use.'
         : 'Authorize setup in Cloudflare, then choose your account. You can also check access with an account ID and scoped token.',
       connect: native
         ? null
@@ -254,7 +258,8 @@ export function providerSetup(
             progress:
               'Approve the connection in Cloudflare. Keep this tab open while the installer reads the available accounts…',
           },
-      fields: [cfAccount, cfToken],
+      fields: native ? [] : [cfAccount, cfToken],
+      advanced: native ? { label: 'Account details and scoped-token setup', fields: [cfAccount, cfToken] } : null,
       links: cfLinks,
       check: (values, action) => {
         if (action.token && !values.cloudflareToken)
@@ -343,20 +348,30 @@ export function providerSetup(
   if (commerce)
     definitions.push({
       title: 'Stripe sandbox',
+      help: stripeImport.element,
+      check: stripeImport.confirm,
       text:
         'Use a Stripe sandbox to set up checkout for this ' +
         (settings.product === 'pool' ? 'campaign site.' : 'storefront.'),
       steps: [
         'Create a Stripe account or sign in. In the account picker, choose Switch to sandbox and select or create the sandbox for this app.',
-        'Open API keys for that sandbox. Copy its secret and publishable keys into the fields below.',
-        'Choose Check Stripe sandbox to read the account and its card-payment status. Your keys carry over to the deployment form in this tab.',
+        'Open API keys in that sandbox. Import both test keys together, or paste the publishable key and a restricted or secret key into their fields.',
+        'Choose Check Stripe sandbox. Confirm the account shown and use its API keys link to check the publishable key. These fields carry over to deployment.',
       ],
       links: [
         link('Create a Stripe account', 'https://dashboard.stripe.com/register'),
         link('Set up a Stripe sandbox', 'https://docs.stripe.com/sandboxes/dashboard/manage'),
         link('Open API keys in Stripe', providerUrls.stripe),
       ],
-      fields: [stripeKey, { ...publishableKey, optional: true }],
+      fields: [
+        {
+          ...stripeKey,
+          more: settings.product === 'pool'
+            ? 'The sandbox check reads Checkout Sessions. Pool creates Checkout Sessions and customers, attaches payment methods, and creates PaymentIntents when a campaign settles.'
+            : 'The sandbox check reads PaymentIntents. Store creates PaymentIntents for orders. Refunds and optional subscriptions use additional Stripe permissions.',
+        },
+        { ...publishableKey, optional: true },
+      ],
       actions: [
         {
           id: 'stripe-sandbox',
@@ -440,6 +455,7 @@ export function providerSetup(
             ]),
       ],
       fields: [cfAccount, cfToken, email.from, ...extra],
+      check: stripeImport?.confirm,
       advanced: { label: 'Resend keys for deployment', fields: [email.setupKey, email.sendingKey] },
       actions: [
         {
@@ -529,7 +545,6 @@ export function providerSetup(
         },
       ],
     });
-  const panels = el('div', { class: 'panel providers' });
   function onResult(action, data, values) {
     if (action === 'cloudflare-connect' && data.pendingApproval) {
       return button(
@@ -584,7 +599,7 @@ export function providerSetup(
         email.finish(panels);
       onDeploy?.(data);
     }
-    if (action.startsWith('email-')) return email.result(action, data, values, panels);
+    if (action === 'resend-connect' || action.startsWith('email-')) return email.result(action, data, values, panels);
     if (action === 'stripe-sandbox' && data.stripeAccountId)
       return copyValue('Stripe sandbox account', data.stripeAccountId);
     if (action === 'turnstile') {
@@ -600,6 +615,20 @@ export function providerSetup(
       (a, b) => Number(recovery.has(a.actions[0].id)) - Number(recovery.has(b.actions[0].id)),
     );
   for (const def of definitions) {
+    if (native && def.actions[0].id === 'cf-check') {
+      const selected = el('div');
+      const access = nativeCloudflareAccess(settings, data => {
+        selected.replaceChildren(onResult('cloudflare-connect', data, {}));
+      }, () => {
+        selected.replaceChildren();
+        for (const input of panels.querySelectorAll('input[name="accountId"],input[name="cloudflareToken"],input[name="workflowToken"]'))
+          input.value = '';
+      });
+      panels.append(panel(settings, {
+        ...def, help: el('div', {}, access.element, selected, def.help),
+      }, { onResult, onStart: () => { access.stop(); selected.replaceChildren(); }, panels }));
+      continue;
+    }
     if (native && def.actions[0].id === 'github-status') {
       const access = nativeGithubAccess();
       const connection = panel(
@@ -637,6 +666,7 @@ export function providerSetup(
       panel(settings, def, { onResult, onStart: (action) => email.start(action, panels), panels }),
     );
   }
+  email.attach(panels);
   if (onboardingAccountId) {
     for (const input of panels.querySelectorAll('input[name="accountId"]'))
       input.value = onboardingAccountId;

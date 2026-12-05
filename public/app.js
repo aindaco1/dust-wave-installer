@@ -329,6 +329,7 @@ async function hostedDestinations(settings, gh, cf) {
     }
   }
   let workerName = settings.workerName;
+  let manualDns;
   if (discovery.accountId) {
     const checkHosts = () =>
       api('POST', 'provider', {
@@ -372,10 +373,11 @@ async function hostedDestinations(settings, gh, cf) {
       cf.openOptions();
       throw new Error(check.message || 'Choose another site or Worker address.');
     }
+    manualDns = check.manualDns;
   }
   const applied = { repo, siteUrl, workerName };
   if (settings.product !== 'scheduler') applied.workerUrl = workerUrl;
-  return applied;
+  return { applied, manualDns };
 }
 function configure(p) {
   mode = 'install';
@@ -535,10 +537,11 @@ function configure(p) {
       target: notice,
       progress: 'Checking your settings and addresses…',
       run: async () => {
-        if (guided) apply(await hostedDestinations(read(), gh, cf), false);
+        const destinations = guided && await hostedDestinations(read(), gh, cf);
+        if (destinations) apply(destinations.applied, false);
         const settings = read();
         const data = await api('POST', 'plan', settings);
-        review(p, settings, data);
+        review(p, settings, { ...data, manualDns: destinations?.manualDns });
       },
     });
   });
@@ -702,6 +705,7 @@ function review(p, settings, plan, resume) {
             ['Time zone', settings.timezone],
           ]),
         ),
+        plan?.manualDns ? el('p', { class: 'hint' }, plan.manualDns) : null,
         native
           ? el('p', { class: 'hint' }, publicRepositoryNote(settings.product))
           : guided

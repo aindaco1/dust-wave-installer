@@ -23,9 +23,9 @@ export async function api(
       : res.status === 409
         ? ' Check the existing resource before trying again.'
         : '';
-    throw new Error(
+    throw Object.assign(new Error(
       new URL(url).hostname + ' returned HTTP ' + res.status + '.' + hint,
-    );
+    ), { http: res.status });
   }
   if (allow.includes(res.status)) {
     await res.body?.cancel();

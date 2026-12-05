@@ -15,6 +15,10 @@ test('only a Cloudflare device URL and human confirmation code are shown to the 
     'https://dash.cloudflare.com/oauth2/device',
   );
   assert.match(prompt.message, /ABCD-1234/);
+  const current = devicePrompt(output.replace('oauth2/device', 'oauth2/device/verify').replace('ABCD-1234', 'ab3de9gh'));
+  assert.equal(current.verificationUrl, 'https://dash.cloudflare.com/oauth2/device/verify');
+  assert.equal(current.userCode, 'ab3de9gh');
+  assert.equal(devicePrompt(output.replace('oauth2/device', 'oauth2/other')), undefined);
   assert.doesNotMatch(JSON.stringify(prompt), /unrelated/);
   for (const url of [
     'dash.cloudflare.com.example.org',
@@ -77,4 +81,31 @@ test('an abandoned browser approval cannot replace the scoped-token fallback', a
   login.resolve({ token: 'superseded', accounts: [account] });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(conn.cloudflareKey(settings, account.id), 'supplied');
+});
+
+test('native sign-in polls a specific request and drops superseded browser grants', async () => {
+  const grants = [];
+  const conn = connections(() => '', { native: true, deviceLogin: async (prompt, signal, product) => {
+    assert.equal(product, 'scheduler');
+    const grant = Promise.withResolvers();
+    grants.push({ grant, signal });
+    prompt(devicePrompt(output));
+    return grant.promise;
+  } });
+  const start = () => conn.connectCloudflare(null, null, { product: 'scheduler' });
+  const poll = approvalId => conn.connectCloudflare(null, null, { approvalId });
+  const first = await start();
+  assert.equal(first.userCode, 'ABCD-1234');
+  assert.equal((await poll(first.approvalId)).approvalId, first.approvalId);
+  const current = await start();
+  assert.ok(grants[0].signal.aborted);
+  await assert.rejects(poll(first.approvalId), /ended/);
+  grants[0].grant.resolve({ token: 'discard', accounts: [account] });
+  grants[1].grant.resolve({ token: 'current', accounts: [account] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual((await poll(current.approvalId)).accounts, [account]);
+  await assert.rejects(poll(current.approvalId), /ended/);
+  assert.equal(conn.selectSetupAccount(account.id).token, 'current');
+  assert.equal(conn.selectSetupAccount(account.id).browserApproval, true);
+  assert.equal(grants.length, 2);
 });

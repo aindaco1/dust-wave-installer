@@ -71,6 +71,55 @@ test('OAuth approval stays with the selected installation and latest account', a
   await assert.rejects(conn.callback(expired), /newer Resend/);
 });
 
+test('Resend approval reports denial, callback failure, link expiry and grant lifetime for the right installation', async (t) => {
+  const origin = 'http://127.0.0.1:12345';
+  const conn = connections(() => origin);
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  let exchanges = 0;
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const path = new URL(url).pathname;
+    if (path === '/oauth/register') return Response.json({ client_id: 'fixture' });
+    if (path === '/oauth/revoke') return Response.json({});
+    assert.equal(path, '/oauth/token');
+    exchanges++;
+    return Response.json({ access_token: 'fictional-grant', expires_in: 5 });
+  });
+  const start = async () => {
+    const result = await conn.connectResend(s);
+    assert.equal(result.status, 'pending');
+    assert.equal(conn.resendStatus(s).url, result.url);
+    return new URL(origin + '/oauth/resend?state=' + new URL(result.url).searchParams.get('state'));
+  };
+  assert.equal(conn.resendStatus(s).status, 'idle');
+  const denied = await start();
+  denied.searchParams.set('error', 'access_denied');
+  assert.match((await conn.callback(denied)).html, /declined/);
+  assert.equal(conn.resendStatus(s).status, 'denied');
+  assert.equal(conn.resendStatus({ ...s, repo: 'unrelated' }).status, 'idle');
+  await assert.rejects(conn.callback(denied), /expired/);
+  const old = await start();
+  now += 16 * 60000;
+  assert.equal(conn.resendStatus(s).status, 'expired');
+  old.searchParams.set('code', 'too-late');
+  await assert.rejects(conn.callback(old), /expired/);
+  assert.equal(exchanges, 0);
+  const malformed = await start();
+  malformed.searchParams.set('code', '!');
+  await assert.rejects(conn.callback(malformed), /approve/);
+  assert.equal(conn.resendStatus(s).status, 'failed');
+  const approved = await start();
+  approved.searchParams.set('code', 'accepted');
+  await conn.callback(approved);
+  assert.equal(conn.resendStatus(s).status, 'connected');
+  assert.equal(conn.resendStatus(s).url, undefined);
+  assert.equal(conn.resendKey(s), 'fictional-grant');
+  now += 6000;
+  assert.equal(conn.resendKey(s), undefined);
+  assert.equal(conn.resendStatus(s).status, 'expired');
+  assert.equal(exchanges, 1);
+});
+
 test('verified sender discovery, review, conflicts and partial DNS retries preserve unrelated records', async (t) => {
   const records = [
     {

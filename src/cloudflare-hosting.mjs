@@ -156,7 +156,27 @@ export async function checkWorkerHostname(s, c) {
     );
 }
 
-export async function checkHosting(s, c, getWorker) {
+// A Wrangler browser grant can read zones but cannot list their DNS records.
+// Public resolution can identify an occupied Pages hostname. A later DNS write
+// still requires a successful authoritative read and explicit DNS permission.
+async function publicPagesAddress(host, pages) {
+  const normalize = value => value.toLowerCase().replace(/\.$/, '');
+  const answers = await Promise.all(['A', 'AAAA'].map(async type => {
+    const url = new URL('https://cloudflare-dns.com/dns-query');
+    url.search = new URLSearchParams({ name: host, type });
+    const result = await api(url, { headers: { Accept: 'application/dns-json' } });
+    if (![0, 3].includes(result.Status) || result.TC)
+      throw Error('Public DNS could not confirm this site address. Check the hostname and try again.');
+    return (result.Answer || []).filter(row => normalize(row.name) === host);
+  }));
+  const occupied = answers.flat().some(row => [1, 28].includes(row.type) ||
+    (row.type === 5 && normalize(row.data) !== pages));
+  if (occupied) return { available: false, message: 'This public site address already points elsewhere. Choose another hostname.' };
+  const manualDns = 'After deployment, review the DNS record for ' + host + ' and point its CNAME at ' + pages + '. The installer will show the record to copy.';
+  return { available: true, manualDns, message: manualDns };
+}
+
+export async function checkHosting(s, c, getWorker, browserApproval = false) {
   const existing = await getWorker(s, c);
   if (existing)
     return {
@@ -166,13 +186,21 @@ export async function checkHosting(s, c, getWorker) {
   try {
     await checkWorkerHostname(s, c);
   } catch (error) {
+    if (browserApproval && error.http === 403 && !new URL(s.workerUrl).hostname.endsWith('.workers.dev'))
+      throw Error('Cloudflare sign-in cannot check DNS for this custom Worker address. Choose the free workers.dev address under Change hosting addresses, or connect a scoped token with DNS access.');
     if (!error.conflict) throw error;
     return { available: false, message: error.message };
   }
   const host = new URL(s.siteUrl).hostname;
   const pages = s.owner.toLowerCase() + '.github.io';
   if (s.product !== 'scheduler' && host !== pages) {
-    const dns = await dnsForHostname(host, c);
+    let dns;
+    try {
+      dns = await dnsForHostname(host, c);
+    } catch (error) {
+      if (browserApproval && error.http === 403) return publicPagesAddress(host, pages);
+      throw error;
+    }
     if (!dns)
       return {
         available: true,

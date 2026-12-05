@@ -23,7 +23,11 @@ export function openBrowser(url) {
   child.on('error', () => {});
   child.unref();
 }
-export function connections(getOrigin, { hosted = false, native = false, deviceLogin = hostedCloudflareLogin } = {}) {
+async function nativeDeviceLogin(...args) {
+  const { nativeCloudflareLogin } = await import('./native-cloudflare.mjs');
+  return nativeCloudflareLogin(...args);
+}
+export function connections(getOrigin, { hosted = false, native = false, deviceLogin = native ? nativeDeviceLogin : hostedCloudflareLogin } = {}) {
   const pending = new Map(),
     granted = new Map(),
     publishing = new Map();
@@ -62,10 +66,31 @@ export function connections(getOrigin, { hosted = false, native = false, deviceL
       signal: AbortSignal.timeout(5000),
     }).catch(() => {});
   }
+  function resendStatus(s) {
+    const attempt = resendAttempts.get(key(s));
+    if (!attempt) return { status: 'idle', message: 'Connect Resend to choose a sending domain.' };
+    if (['pending', 'connected'].includes(attempt.status) && attempt.until <= Date.now()) {
+      attempt.status = 'expired';
+      granted.delete(key(s));
+    }
+    const messages = {
+      pending: 'Waiting for approval in Resend.',
+      connected: 'Resend connected.',
+      denied: 'Resend approval was declined. You can connect again or use a setup key.',
+      expired: 'Resend access expired. Connect again to continue.',
+      failed: 'Resend could not finish the connection. Start a new approval.',
+    };
+    return {
+      status: attempt.status,
+      message: messages[attempt.status],
+      expiresAt: attempt.until,
+      ...(attempt.status === 'pending' && attempt.url ? { url: attempt.url } : {}),
+    };
+  }
   async function connectResend(s) {
     // A late approval from an earlier account selection must never restore its grant.
     await clearResend(s);
-    const attempt = rnd();
+    const attempt = { status: 'pending', until: Date.now() + 15 * 60_000 };
     resendAttempts.set(key(s), attempt);
     const redirect = getOrigin() + '/oauth/resend';
     const client = await api('https://api.resend.com/oauth/register', {
@@ -78,7 +103,16 @@ export function connections(getOrigin, { hosted = false, native = false, deviceL
         scope: 'full_access',
         token_endpoint_auth_method: 'none',
       },
+    }).catch((error) => {
+      attempt.status = 'failed';
+      throw error;
     });
+    if (!client?.client_id) {
+      attempt.status = 'failed';
+      throw Error('Resend did not register the connection. Start a new approval.');
+    }
+    if (resendAttempts.get(key(s)) !== attempt)
+      throw Error('A newer Resend connection was started. Use the latest approval link.');
     const verifier = rnd();
     const state = remember({
       kind: 'resend',
@@ -96,8 +130,9 @@ export function connections(getOrigin, { hosted = false, native = false, deviceL
       code_challenge_method: 'S256',
       code_challenge: createHash('sha256').update(verifier).digest('base64url'),
     });
+    attempt.url = 'https://api.resend.com/oauth/authorize?' + params;
     return {
-      url: 'https://api.resend.com/oauth/authorize?' + params,
+      ...resendStatus(s),
       message: 'Approve one setup session in Resend, then return here.',
     };
   }
@@ -139,15 +174,32 @@ export function connections(getOrigin, { hosted = false, native = false, deviceL
     const type = url.pathname === '/oauth/github' ? 'github' : 'resend';
     const r = take(url.searchParams.get('state'), type),
       code = url.searchParams.get('code');
-    if (!code || !/^[\w.-]+$/.test(code) || code.length > 1500)
+    const validCode = code && /^[\w.-]+$/.test(code) && code.length <= 1500;
+    if (type === 'resend') {
+      if (resendAttempts.get(key(r.s)) !== r.attempt)
+        throw Error(
+          'A newer Resend connection was started. Return to the installer and use its latest approval link.',
+        );
+      if (resendStatus(r.s).status === 'expired')
+        throw Error('Approval link expired. Start a new Resend connection.');
+      if (url.searchParams.has('error') || !code) {
+        r.attempt.status = url.searchParams.get('error') === 'access_denied' ? 'denied' : 'failed';
+        return {
+          html:
+            '<h1>Resend connection incomplete</h1><p>' +
+            resendStatus(r.s).message +
+            ' Return to Dust Wave Installer.</p>',
+        };
+      }
+      if (!validCode) r.attempt.status = 'failed';
+    }
+    if (!validCode)
       throw new Error(
         'The provider did not approve this connection. You can retry from the installer.',
       );
     if (type === 'github') {
       const client = await api(
-        'https://api.github.com/app-manifests/' +
-          encodeURIComponent(code) +
-          '/conversions',
+        'https://api.github.com/app-manifests/' + encodeURIComponent(code) + '/conversions',
         {
           method: 'POST',
           headers: {
@@ -160,9 +212,7 @@ export function connections(getOrigin, { hosted = false, native = false, deviceL
         client.owner?.login?.toLowerCase() !== r.s.owner.toLowerCase() ||
         !/^[a-z\d-]+$/.test(client.slug)
       )
-        throw new Error(
-          'The publishing app belongs to a different GitHub owner.',
-        );
+        throw new Error('The publishing app belongs to a different GitHub owner.');
       publishing.set(key(r.s), { clientId: client.client_id, pem: client.pem });
       return {
         html:
@@ -173,8 +223,6 @@ export function connections(getOrigin, { hosted = false, native = false, deviceL
           '/installations/new">Install publishing app on GitHub</a>',
       };
     }
-    if (resendAttempts.get(key(r.s)) !== r.attempt)
-      throw new Error('A newer Resend connection was started. Return to the installer and use its latest approval link.');
     const token = await api('https://api.resend.com/oauth/token', {
       method: 'POST',
       form: new URLSearchParams({
@@ -184,17 +232,25 @@ export function connections(getOrigin, { hosted = false, native = false, deviceL
         client_id: r.client,
         code_verifier: r.verifier,
       }),
+    }).catch((error) => {
+      r.attempt.status = 'failed';
+      throw error;
     });
-    if (!token.access_token)
+    if (!token.access_token) {
+      r.attempt.status = 'failed';
       throw new Error('Resend did not return an authorization grant.');
+    }
     const grant = { token: token.access_token, client: r.client };
-    if (resendAttempts.get(key(r.s)) !== r.attempt) {
+    if (resendAttempts.get(key(r.s)) !== r.attempt || resendStatus(r.s).status === 'expired') {
       await revokeResend(grant);
       throw new Error('The Resend connection changed. Use the latest approval link.');
     }
+    r.attempt.status = 'connected';
+    const lifetime = Number(token.expires_in);
+    r.attempt.until = Date.now() + Math.min(lifetime > 0 ? lifetime : 900, 900) * 1000;
     granted.set(key(r.s), grant);
     return {
-      html: '<h1>Resend connected</h1><p>Return to the installer to choose your sending domain.</p>',
+      html: '<h1>Resend connected</h1><p>Return to Dust Wave Installer. It will show the sending domains available to this installation.</p>',
     };
   }
   async function githubKeys(s) {
@@ -304,29 +360,34 @@ export function connections(getOrigin, { hosted = false, native = false, deviceL
       ],
     }));
   }
-  function cloudflareDeviceApproval(target) {
+  function cloudflareDeviceApproval(target, product) {
     let job = deviceApprovals.get(target);
     if (!job) {
       const controller = new AbortController();
       const ready = Promise.withResolvers();
-      job = { controller, ready: ready.promise, response: { pendingApproval: true, message: 'Preparing Cloudflare approval. Check the connection in a moment.' } };
+      job = { id: rnd(), controller, ready: ready.promise, response: { pendingApproval: true, message: 'Preparing Cloudflare approval. Check the connection in a moment.' } };
       deviceApprovals.set(target, job);
-      deviceLogin(prompt => { job.response = prompt; ready.resolve(); }, controller.signal)
+      deviceLogin(prompt => { job.response = prompt; ready.resolve(); }, controller.signal, product)
         .then(session => { job.session = session; }, error => { job.error = error; })
         .finally(() => ready.resolve());
     }
     return job;
   }
-  async function connectCloudflare(s, suppliedKey) {
+  async function connectCloudflare(s, suppliedKey, { approvalId, product = s?.product } = {}) {
     const target = s ? key(s) : '';
+    if (approvalId !== undefined && (!approvalId || deviceApprovals.get(target)?.id !== approvalId))
+      throw Error('This Cloudflare approval has ended. Sign in again.');
     const attempt = Symbol();
     cloudflareAttempts.set(target, attempt);
     if (s) cloudflare.delete(target);
     else setupSession = undefined;
     let session;
-    if (native && !suppliedKey) throw Error('Connect a scoped Cloudflare setup token using the link in the installer.');
-    if (hosted && !suppliedKey) {
-      const job = cloudflareDeviceApproval(target);
+    if ((hosted || native) && !suppliedKey) {
+      if (native && approvalId === undefined) {
+        deviceApprovals.get(target)?.controller.abort();
+        deviceApprovals.delete(target);
+      }
+      const job = cloudflareDeviceApproval(target, product);
       let timer;
       try {
         await Promise.race([job.ready, new Promise(resolve => { timer = setTimeout(resolve, 5000); })]);
@@ -335,10 +396,10 @@ export function connections(getOrigin, { hosted = false, native = false, deviceL
       }
       if (deviceApprovals.get(target) !== job)
         throw new Error('A newer Cloudflare connection was started. Check that connection.');
-      if (!job.error && !job.session) return job.response;
+      if (!job.error && !job.session) return { ...job.response, approvalId: job.id };
       deviceApprovals.delete(target);
       if (job.error) throw job.error;
-      session = job.session;
+      session = { ...job.session, browserApproval: true };
     } else {
       deviceApprovals.get(target)?.controller.abort();
       deviceApprovals.delete(target);
@@ -360,10 +421,14 @@ export function connections(getOrigin, { hosted = false, native = false, deviceL
       throw new Error(
         'Connect Cloudflare and select an account from this session.',
       );
-    return { token: setupSession.token, accounts: [{ id: accountId }] };
+    return { token: setupSession.token, accounts: [{ id: accountId }], ...(setupSession.browserApproval && { browserApproval: true }) };
   }
   return {
     connectCloudflare,
+    stopApprovals: () => {
+      for (const job of deviceApprovals.values()) job.controller.abort();
+      deviceApprovals.clear();
+    },
     selectSetupAccount,
     linkSetupAccount: (s, session) => cloudflare.set(key(s), session),
     cloudflareKey: (s, accountId) => {
@@ -379,11 +444,12 @@ export function connections(getOrigin, { hosted = false, native = false, deviceL
       return session?.token;
     },
     connectResend,
+    resendStatus,
     githubManifest,
     githubKeys,
     callback,
     ...(native ? nativeGithubAuth() : { connectGithub }),
-    resendKey: (s) => granted.get(key(s))?.token,
+    resendKey: (s) => resendStatus(s).status === 'connected' ? granted.get(key(s))?.token : undefined,
     forget: async (s) => {
       publishing.delete(key(s));
       await clearResend(s);

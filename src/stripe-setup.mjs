@@ -75,7 +75,11 @@ function confirmAccount(account, state) {
 
 export async function checkStripeSandbox(input, s, state) {
   const key = sandboxKey(input, s);
+  if (input.expectedStripeAccount && !/^acct_[A-Za-z0-9]+$/.test(input.expectedStripeAccount))
+    throw new Error('Check the Stripe account ID in the imported sandbox credentials.');
   const account = await stripeAccount(key);
+  if (input.expectedStripeAccount && account.id !== input.expectedStripeAccount)
+    throw new Error('The server key belongs to a different Stripe account from the imported account ID. Choose both keys from one sandbox.');
   confirmAccount(account, state);
   const checkout =
     s.product === 'pool'
@@ -117,6 +121,8 @@ export async function checkStripeSandbox(input, s, state) {
       ? account.charges_enabled
       : null;
   const cardPayments = account.capabilities?.card_payments || 'not reported';
+  const displayName = [account.business_profile?.name, account.settings?.dashboard?.display_name]
+    .find(value => typeof value === 'string' && value.trim())?.trim().slice(0, 120);
   return {
     stripeAccountId: account.id,
     chargesEnabled,
@@ -127,7 +133,7 @@ export async function checkStripeSandbox(input, s, state) {
         : 'connected',
     message:
       'Connected to Stripe sandbox account ' +
-      account.id +
+      account.id + (displayName ? ' (' + displayName + ')' : '') +
       '. Read access to ' +
       checkout.label +
       ' verified. ' +
@@ -139,7 +145,7 @@ export async function checkStripeSandbox(input, s, state) {
           : 'disabled') +
       '. Card payments: ' +
       cardPayments +
-      '. Get both checkout keys from this sandbox.',
+      '. Use this sandbox’s API keys page to confirm the publishable key.',
     links: [
       {
         label: 'Open this sandbox’s API keys',

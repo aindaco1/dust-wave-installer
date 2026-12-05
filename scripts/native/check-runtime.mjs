@@ -6,6 +6,7 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
 import { basename, dirname, join, resolve } from 'node:path';
+import { checkWrangler } from './check-wrangler.mjs';
 import { createInterface } from 'node:readline/promises';
 
 const root = resolve(process.argv[2]);
@@ -31,6 +32,7 @@ assert.match(
   execFileSync(gh, ['--version'], { encoding: 'utf8' }),
   /^gh version 2\.106\.1\b/,
 );
+await checkWrangler(node, dirname(dirname(entry)));
 for (const product of ['portfolio', 'scheduler', 'pool', 'store'])
   find(product + '.json.gz');
 const home = await mkdtemp(join(tmpdir(), 'dwi-package-check-'));

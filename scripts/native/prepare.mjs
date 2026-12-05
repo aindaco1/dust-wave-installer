@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copyRuntimeFiles } from './runtime-files.mjs';
+import { copyWrangler } from './wrangler.mjs';
 import { recipeFor } from '../../src/catalog.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -142,8 +143,12 @@ try {
   await rm(runtime, { recursive: true, force: true });
   await copyRuntimeFiles(root, (from, to) => {
     // Product patches compare against upstream files and are only used to build the neutral packs.
-    if (to.startsWith('recipes/') && (to.endsWith('.patch') || to.endsWith('.test.mjs'))) return;
-    return copy(from,join(runtime,to));
+    if (
+      to.startsWith('recipes/') &&
+      (to.endsWith('.patch') || to.endsWith('.test.mjs'))
+    )
+      return;
+    return copy(from, join(runtime, to));
   });
   {
     await lstat(join(runtime, 'src/native-launch.mjs'));
@@ -177,7 +182,8 @@ try {
         );
     }
   }
-  await Promise.all([
+  const [wrangler] = await Promise.all([
+    copyWrangler(root, runtime, copy),
     download(
       'https://nodejs.org/dist/v' +
         nodeVersion +
@@ -208,6 +214,7 @@ try {
         target,
         node: { version: nodeVersion, archive: nodeFile, sha256: nodeHash },
         gh: { version: ghVersion, archive: ghFile, sha256: ghHash },
+        wrangler,
       },
       null,
       2,

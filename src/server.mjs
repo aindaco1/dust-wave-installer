@@ -18,6 +18,7 @@ const assets = new Map([
   ['/onboarding.js', 'onboarding.js'],
   ['/ui.js', 'ui.js'],
   ['/providers.js', 'providers.js'],
+  ['/stripe-credentials.js', 'stripe-credentials.js'],
   ['/google-calendar.js', 'google-calendar.js'],
   ['/google-calendar-config.js', 'google-calendar-config.js'],
   ['/email-setup.js', 'email-setup.js'],
@@ -79,9 +80,16 @@ export async function launch({
         (url.pathname.startsWith('/connect/github/') ||
           ['/oauth/github', '/oauth/resend'].includes(url.pathname))
       ) {
-        const { html } = await conn.callback(url);
+        let html, status = 200;
+        try {
+          ({ html } = await conn.callback(url));
+        } catch (error) {
+          if (url.pathname !== '/oauth/resend') throw error;
+          status = 400;
+          html = '<h1>Resend approval could not finish</h1><p>Return to Dust Wave Installer and choose Connect Resend to start a new approval.</p>';
+        }
         return send(
-          200,
+          status,
           'text/html',
           '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Provider connection · Dust Wave Installer</title><main>' +
             html +
@@ -214,6 +222,7 @@ export async function launch({
       );
     }
   });
+  server.once('close', conn.stopApprovals);
   server.requestTimeout = 120000;
   await new Promise((resolve, reject) => {
     server.once('error', reject);

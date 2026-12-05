@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import {nativeResendApproval} from './email-payments-browser.mjs';
 
 export async function exerciseNative({ browser, origin, token, accessibility, checks }) {
   const context = await browser.newContext({ viewport: { width: 390, height: 845 } });
   const page = await context.newPage();
   await page.clock.install();
+  const resend=await nativeResendApproval(page);
   page.setDefaultTimeout(7500);
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -21,7 +23,13 @@ export async function exerciseNative({ browser, origin, token, accessibility, ch
     await route.fulfill({ status: 204 }); // Tauri opens the external URL and keeps the wizard in place.
   });
   const prompt = { status: 'pending', userCode: 'EXAM-PLE1', verificationUrl: deviceUrl, pollAfterMs: 5000 };
-  let reconnect = false;
+  let reconnect = false, cfOpens = 0, cfApproved = false;
+  const cfUrl = 'https://dash.cloudflare.com/oauth2/device/verify';
+  await page.route(url => url.origin + url.pathname === cfUrl, async route => {
+    assert.equal(new URL(route.request().url()).searchParams.get('user_code'), 'stu7ab3c');
+    cfOpens++;
+    await route.fulfill({ status: 204 });
+  });
   const btn = (name) => page.getByRole('button', { name, exact: true });
   const link = (name) => page.getByRole('link', { name, exact: true });
   await page.route('**/api/**', async (route) => {
@@ -84,9 +92,29 @@ export async function exerciseNative({ browser, origin, token, accessibility, ch
           pending = true;
           payload = prompt;
           break;
+        case 'resend-connect':
+        case 'resend-status':
+        case 'email-domains':
+          payload=resend.respond(body.action);
+          break;
         case 'setup-cloudflare-connect':
         case 'cloudflare-connect':
+          if (!body.cloudflareToken) {
+            cfApproved = false;
+            payload = { pendingApproval: true, approvalId: 'cf-attempt', verificationUrl: cfUrl, userCode: 'stu7ab3c' };
+            break;
+          }
           assert.equal(body.cloudflareToken, 'test-private-credential');
+          reconnect = false;
+          payload = { accounts: [{ id: accountId, name: 'Studio DNS' }] };
+          break;
+        case 'setup-cloudflare-status':
+        case 'cloudflare-status':
+          assert.equal(body.approvalId, 'cf-attempt');
+          if (!cfApproved) {
+            payload = { pendingApproval: true, approvalId: 'cf-attempt', verificationUrl: cfUrl, userCode: 'stu7ab3c' };
+            break;
+          }
           reconnect = false;
           payload = { accounts: [{ id: accountId, name: 'Studio DNS' }] };
           break;
@@ -180,9 +208,15 @@ export async function exerciseNative({ browser, origin, token, accessibility, ch
 
       }
       await page.getByText('Signed in as studio.', { exact: false }).waitFor();
-      await page.getByLabel('Cloudflare discovery token').fill('test-private-credential');
-      await btn('Connect Cloudflare').click();
+      assert.equal(await page.getByLabel('Cloudflare discovery token').isVisible(), false);
+      const before = cfOpens;
+      await btn('Sign in with Cloudflare').click();
+      await page.getByText('stu7ab3c', { exact: true }).waitFor();
+      await link('Open Cloudflare again').waitFor();
+      cfApproved = true;
+      await page.clock.fastForward(4000);
       await page.getByText('Selected Studio DNS.').waitFor();
+      assert.equal(cfOpens, before + 1);
       assert.equal(await page.getByLabel('Cloudflare discovery token').inputValue(), '');
       assert.equal(await page.getByText('Tools on your computer', { exact: true }).count(), 0);
       await btn('Review site').click();
@@ -210,6 +244,7 @@ export async function exerciseNative({ browser, origin, token, accessibility, ch
           .then((text) => /Codespace|local repository|Wrangler/.test(text)),
         false,
       );
+      if(id==='scheduler') await resend.exercise();
       const deploy = page.locator('[data-provider="deploy"]');
       await deploy.locator(':scope > summary').focus();
       await page.keyboard.press('Enter');
@@ -268,6 +303,7 @@ export async function exerciseNative({ browser, origin, token, accessibility, ch
     assert.equal(await link('Open Scheduler admin').count(), 0);
     const cf = page.locator('[data-provider="cf-check"]');
     await cf.locator(':scope > summary').click();
+    await cf.getByText('Account details and scoped-token setup', { exact: true }).click();
     await cf.getByLabel('Cloudflare setup token').fill('test-private-credential');
     await cf.getByRole('button', { name: 'Connect using a scoped token' }).click();
     await page.getByText('Selected Studio DNS for this installation.').waitFor();

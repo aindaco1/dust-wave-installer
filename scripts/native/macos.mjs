@@ -123,6 +123,17 @@ try {
     if (!arches.includes(process.arch === 'arm64' ? 'arm64' : 'x86_64'))
       throw new Error('Native binary architecture mismatch.');
   }
+  const runtime = join(app, 'Contents/Resources/runtime');
+  const { wrangler } = JSON.parse(
+    await readFile(join(runtime, 'licenses/tools.json'), 'utf8'),
+  );
+  const engine =
+    'node_modules/@cloudflare/workerd-darwin-' +
+    (process.arch === 'arm64' ? 'arm64' : '64') +
+    '/bin/workerd';
+  if (wrangler.engine !== engine)
+    throw new Error('Unexpected workerd binary path.');
+  sign(join(runtime, engine));
   sign(join(app, 'Contents/MacOS/gh'));
   sign(join(app, 'Contents/MacOS/dwi-node'), [
     '--entitlements',

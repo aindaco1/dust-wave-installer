@@ -93,9 +93,6 @@ const server = createServer(async (req, res) => {
             ...(data.action === 'github-manifest'
               ? { url: origin + '/connect/github/fixture123' }
               : {}),
-            ...(data.action === 'resend-connect'
-              ? { url: 'https://resend.com/oauth/authorize?state=fixture' }
-              : {}),
             ...(data.action === 'turnstile'
               ? { siteKey: 'test-site-key', turnstileSecret: 'test-secret-key' }
               : {}),

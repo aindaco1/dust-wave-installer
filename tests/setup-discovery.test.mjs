@@ -238,3 +238,36 @@ test('an unsuccessful Cloudflare reconnection invalidates earlier discovery, inc
   await assert.rejects(pending, /newer Cloudflare connection/);
   assert.throws(() => conn.selectSetupAccount(id));
 });
+
+test('native Pages domain review checks public DNS when the browser grant cannot read records', async t => {
+  const s = { ...scheduler, product: 'pool', siteUrl: 'https://pool.example.org', workerUrl: 'https://studio-book.studio.workers.dev' };
+  let answer, status = 0, publicReads = 0;
+  t.mock.method(globalThis, 'fetch', async (input, opts) => {
+    const url = new URL(input);
+    assert.equal(opts.method, 'GET');
+    if (url.hostname === 'cloudflare-dns.com') {
+      publicReads++;
+      assert.equal(opts.headers.Authorization, undefined);
+      assert.equal(url.searchParams.get('name'), 'pool.example.org');
+      return Response.json({ Status: status, Answer: answer });
+    }
+    assert.equal(opts.headers.Authorization, 'Bearer fixture');
+    if (url.pathname.endsWith('/workers/subdomain')) return Response.json({ result: { subdomain: 'studio' } });
+    if (url.pathname.endsWith('/dns_records')) return Response.json({}, { status: 403 });
+    if (url.pathname.endsWith('/zones')) return Response.json({ result: [{ id: 'zone', status: 'active' }] });
+    throw Error('Unexpected lookup.');
+  });
+  const check = (browser = true) => checkHosting(s, c, async () => null, browser);
+  status = 3;
+  assert.match((await check()).manualDns, /studio.github.io/);
+  status = 0;
+  answer = [{ type: 28, name: 'pool.example.org.', data: '2001:db8::2' }];
+  assert.equal((await check()).available, false);
+  answer = [{ type: 5, name: 'pool.example.org.', data: 'studio.github.io.' }];
+  assert.equal((await check()).available, true);
+  status = 2;
+  await assert.rejects(check(), /could not confirm/);
+  const reads = publicReads;
+  await assert.rejects(check(false), /HTTP 403/);
+  assert.equal(publicReads, reads);
+});
