@@ -137,10 +137,14 @@ try {
 }
 if (hash) history.replaceState(null, '', location.pathname + location.search);
 
+const forwarded = location.protocol === 'https:';
+const reopen = forwarded
+  ? 'Open the private launch link in .local/OPEN-INSTALLER.md in your Codespace.'
+  : 'Open the link from the Dust Wave Installer launcher to connect this tab.';
+
 export async function api(method, path, payload) {
-  if (!token)
-    throw new Error('Open the link from the Dust Wave Installer launcher to connect this tab.');
-  const headers = { Authorization: 'Bearer ' + token };
+  if (!token) throw new Error(reopen);
+  const headers = forwarded ? { 'X-Dust-Wave-Session': token } : { Authorization: 'Bearer ' + token };
   if (payload !== undefined) headers['Content-Type'] = 'application/json';
   let response;
   try {
@@ -148,12 +152,12 @@ export async function api(method, path, payload) {
       method,
       headers,
       body: payload === undefined ? undefined : JSON.stringify(payload),
-      credentials: 'omit',
+      credentials: forwarded ? 'same-origin' : 'omit',
       cache: 'no-store',
       redirect: 'error',
     });
   } catch {
-    throw new Error('The local installer could not be reached. Reopen the launcher and try again.');
+    throw new Error('The installer could not be reached. ' + reopen);
   }
   let data;
   try {

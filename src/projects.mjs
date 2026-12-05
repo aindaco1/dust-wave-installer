@@ -1,5 +1,6 @@
 import {
   access,
+  link,
   mkdtemp,
   mkdir,
   rename,
@@ -7,7 +8,7 @@ import {
   readdir,
   writeFile,
 } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { mergeSettings } from './settings-merge.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { home, directory, git, jsonFile, run, saveJson } from './runtime.mjs';
@@ -33,6 +34,25 @@ async function exists(path) {
   } catch (error) {
     if (error.code === 'ENOENT') return false;
     throw error;
+  }
+}
+// Only the creator can initialize an ownership receipt; other callers read the same complete file.
+export async function newPrivateState(file, data) {
+  const temp = join(await directory(dirname(file)), '.request-' + randomUUID());
+  try {
+    await writeFile(temp, JSON.stringify(data) + '\n', {
+      flag: 'wx',
+      mode: 0o600,
+    });
+    try {
+      await link(temp, file);
+      return data;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      return jsonFile(file);
+    }
+  } finally {
+    await rm(temp, { force: true });
   }
 }
 async function checkout(recipe) {
@@ -212,9 +232,16 @@ export async function localProject(input) {
   return { s, dir, receipt };
 }
 export function ownerSettingsFile(s) {
-  return join(home, '.state', s.owner.toLowerCase() + '_' + s.repo.toLowerCase() + '.owner.json');
+  return join(
+    home,
+    '.state',
+    s.owner.toLowerCase() + '_' + s.repo.toLowerCase() + '.owner.json',
+  );
 }
-export async function install(input, { onboardingAccountId } = {}) {
+export async function install(
+  input,
+  { onboardingAccountId, build = render } = {},
+) {
   const s = settingsFor(input),
     recipe = await recipeFor(s.product);
   const dir = projectPath(s);
@@ -222,7 +249,7 @@ export async function install(input, { onboardingAccountId } = {}) {
     const parent = await directory(join(home, s.owner.toLowerCase()));
     const tmp = await mkdtemp(join(parent, '.install-'));
     try {
-      await render(recipe, s, tmp);
+      await build(recipe, s, tmp);
       await rename(tmp, dir);
     } finally {
       await rm(tmp, { recursive: true, force: true });
@@ -237,7 +264,7 @@ export async function install(input, { onboardingAccountId } = {}) {
   const localOptions = selectedAccount
     ? { onboardingAccountId: selectedAccount }
     : {};
-  await saveJson(ownerFile, { ...s, ...localOptions });
+  await saveJson(ownerFile, { ...previous, ...s, ...localOptions });
   return {
     ...localOptions,
     directory: dir,
@@ -262,11 +289,11 @@ export async function ghApi(path, ...args) {
     throw e;
   }
 }
-async function stateFile(s) {
+export async function stateFile(s, suffix = '') {
   const dir = await directory(join(home, '.state'));
   return join(
     dir,
-    s.owner.toLowerCase() + '_' + s.repo.toLowerCase() + '.json',
+    s.owner.toLowerCase() + '_' + s.repo.toLowerCase() + suffix + '.json',
   );
 }
 async function repositoryReadiness(s, row, github) {
@@ -317,7 +344,11 @@ export async function checkPublishedRepository(s, github = ghApi) {
   const state = await jsonFile(await stateFile(s), {});
   if (!state.id) throw new Error('Publish this installation to GitHub first.');
   const row = await github('repos/' + s.owner + '/' + s.repo);
-  if (row.id !== state.id)
+  if (
+    row.id !== state.id ||
+    (row.full_name &&
+      row.full_name.toLowerCase() !== (s.owner + '/' + s.repo).toLowerCase())
+  )
     throw new Error(
       'The repository identity changed. Check the original installation in GitHub.',
     );
@@ -325,7 +356,12 @@ export async function checkPublishedRepository(s, github = ghApi) {
 }
 export async function publish(
   input,
-  { github = ghApi, command = run, getRemote = remoteUrl } = {},
+  {
+    github = ghApi,
+    command = run,
+    getRemote = remoteUrl,
+    dashboard = false,
+  } = {},
 ) {
   const visibility = input.visibility ?? 'private';
   if (!['private', 'public'].includes(visibility))
@@ -335,8 +371,12 @@ export async function publish(
   const file = await stateFile(s);
   let state = await jsonFile(file, null);
   if (!state) {
-    state = { marker: 'Dust Wave installation ' + randomUUID() };
-    await saveJson(file, state);
+    const fresh = { marker: 'Dust Wave installation ' + randomUUID() };
+    if (dashboard) state = await newPrivateState(file, fresh);
+    else {
+      state = fresh;
+      await saveJson(file, state);
+    }
   }
   let row,
     created = false;
@@ -357,15 +397,33 @@ export async function publish(
         '--' + visibility,
         '--description',
         state.marker,
+        ...(dashboard ? ['--homepage', s.siteUrl + '/admin/'] : []),
       ],
       { cwd: dir },
     );
     row = await github(path);
     created = true;
   }
-  if (row.id !== state.id && row.description !== state.marker)
+  if (
+    !Number.isSafeInteger(row.id) ||
+    (state.id ? row.id !== state.id : row.description !== state.marker)
+  )
     throw new Error(
       'This repository name is already in use. Choose a new name.',
+    );
+  if (
+    row.full_name &&
+    row.full_name.toLowerCase() !== (s.owner + '/' + s.repo).toLowerCase()
+  )
+    throw new Error(
+      'The repository moved. Review its owner and name before publishing.',
+    );
+  if (
+    (created || (dashboard && !state.published)) &&
+    row.private !== (visibility === 'private')
+  )
+    throw new Error(
+      'The repository visibility differs from the requested setting. Review its visibility in GitHub before publishing.',
     );
   state.id = row.id;
   await saveJson(file, state);
@@ -375,9 +433,32 @@ export async function publish(
   if (previous && previous !== getRemote(s))
     throw new Error('This repository points to another GitHub project.');
   if (!previous) await git(dir, 'remote', 'add', 'origin', getRemote(s));
-  await git(dir, 'push', '-u', 'origin', 'main');
+  let needsPush = true;
+  if (
+    dashboard &&
+    !created &&
+    !state.published &&
+    (await git(dir, 'ls-remote', 'origin', 'refs/heads/main')).trim()
+  ) {
+    // A disconnected response can leave the initial commit on GitHub. Preserve subsequent owner commits.
+    await git(dir, 'fetch', '--no-tags', 'origin', 'refs/heads/main');
+    const head = (await git(dir, 'rev-parse', 'HEAD')).trim();
+    const base = (
+      await git(dir, 'merge-base', 'HEAD', 'FETCH_HEAD').catch(() => '')
+    ).trim();
+    if (base !== head)
+      throw new Error(
+        'The repository contains a different history. Inspect its main branch before resuming setup.',
+      );
+    needsPush = false;
+  }
+  if (needsPush) await git(dir, 'push', '-u', 'origin', 'main');
   row = await github(path);
-  if (row.id !== state.id)
+  if (
+    row.id !== state.id ||
+    (row.full_name &&
+      row.full_name.toLowerCase() !== (s.owner + '/' + s.repo).toLowerCase())
+  )
     throw new Error(
       'The repository identity changed during publication. Check GitHub before continuing.',
     );
@@ -389,6 +470,8 @@ export async function publish(
   ) {
     row = await github(path, '-X', 'PATCH', '-f', 'default_branch=main');
   }
+  state.published = true;
+  await saveJson(file, state);
   const readiness = await repositoryReadiness(s, row, github);
   return {
     message:
@@ -659,12 +742,51 @@ export async function withUpdate(
   }
 }
 
-export async function installations() {
+export async function ownerInstallations() {
   const state = await directory(join(home, '.state'));
+  const files = (await readdir(state))
+    .filter((name) => name.endsWith('.owner.json'))
+    .sort();
+  return Promise.all(files.map((name) => jsonFile(join(state, name))));
+}
+
+export async function hostedSummary(record) {
+  const settings = settingsFor(record);
+  const [saved, provider] = await Promise.all([
+    jsonFile(await stateFile(settings), {}),
+    jsonFile(await stateFile(settings, '.providers'), {}),
+  ]);
+  const published = Boolean(saved.id && saved.published);
+  return {
+    settings,
+    hosted: true,
+    requestId: record.requestId,
+    visibility: record.visibility,
+    published,
+    deployed:
+      published &&
+      provider.worker === settings.workerName &&
+      Boolean(provider.deployed),
+    ...(published
+      ? {
+          repositoryUrl:
+            'https://github.com/' + settings.owner + '/' + settings.repo,
+        }
+      : {}),
+    ...(record.onboardingAccountId
+      ? { onboardingAccountId: record.onboardingAccountId }
+      : {}),
+  };
+}
+
+export async function installations() {
   const result = [];
-  for (const name of (await readdir(state)).sort()) {
-    if (!name.endsWith('.owner.json')) continue;
-    const input = await jsonFile(join(state, name));
+  for (const input of await ownerInstallations()) {
+    if (input.hosted === true) {
+      // A saved request is resumable even when the first render or remote creation was interrupted.
+      result.push(await hostedSummary(input));
+      continue;
+    }
     try {
       const { s, dir } = await localProject(input);
       result.push({
@@ -675,7 +797,7 @@ export async function installations() {
         }),
       });
     } catch {
-      /* A moved or removed local checkout is not a resumable setup. */
+      /* A moved or removed desktop checkout is not a resumable setup. */
     }
   }
   return { installations: result };

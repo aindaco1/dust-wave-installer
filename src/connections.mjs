@@ -1,6 +1,6 @@
 import { randomBytes, createHash, createPrivateKey, sign } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { cloudflareLogin, cloudflareAccounts } from './cloudflare-login.mjs';
+import { cloudflareLogin, hostedCloudflareLogin, cloudflareAccounts } from './cloudflare-login.mjs';
 import { api } from './transport.mjs';
 import { ghApi as ghPublic } from './projects.mjs';
 
@@ -22,13 +22,15 @@ export function openBrowser(url) {
   child.on('error', () => {});
   child.unref();
 }
-export function connections(getOrigin) {
+export function connections(getOrigin, { hosted = false, deviceLogin = hostedCloudflareLogin } = {}) {
   const pending = new Map(),
     granted = new Map(),
     publishing = new Map();
   const cloudflare = new Map();
+  const deviceApprovals = new Map();
   const resendAttempts = new Map();
-  let githubLogin, setupSession, latestSetupAttempt;
+  let githubLogin, setupSession;
+  const cloudflareAttempts = new Map();
   function remember(value) {
     for (const [k, p] of pending) if (p.until < Date.now()) pending.delete(k);
     const id = rnd();
@@ -243,7 +245,7 @@ export function connections(getOrigin) {
           '--git-protocol',
           'https',
           '--scopes',
-          'workflow',
+          'workflow,read:user,user:email',
           '--web',
         ],
         { stdio: ['ignore', 'pipe', 'pipe'], shell: false },
@@ -301,26 +303,53 @@ export function connections(getOrigin) {
       ],
     }));
   }
+  function cloudflareDeviceApproval(target) {
+    let job = deviceApprovals.get(target);
+    if (!job) {
+      const controller = new AbortController();
+      const ready = Promise.withResolvers();
+      job = { controller, ready: ready.promise, response: { pendingApproval: true, message: 'Preparing Cloudflare approval. Check the connection in a moment.' } };
+      deviceApprovals.set(target, job);
+      deviceLogin(prompt => { job.response = prompt; ready.resolve(); }, controller.signal)
+        .then(session => { job.session = session; }, error => { job.error = error; })
+        .finally(() => ready.resolve());
+    }
+    return job;
+  }
   async function connectCloudflare(s, suppliedKey) {
+    const target = s ? key(s) : '';
     const attempt = Symbol();
-    if (!s) {
-      latestSetupAttempt = attempt;
-      setupSession = undefined;
+    cloudflareAttempts.set(target, attempt);
+    if (s) cloudflare.delete(target);
+    else setupSession = undefined;
+    let session;
+    if (hosted && !suppliedKey) {
+      const job = cloudflareDeviceApproval(target);
+      let timer;
+      try {
+        await Promise.race([job.ready, new Promise(resolve => { timer = setTimeout(resolve, 5000); })]);
+      } finally {
+        clearTimeout(timer);
+      }
+      if (deviceApprovals.get(target) !== job)
+        throw new Error('A newer Cloudflare connection was started. Check that connection.');
+      if (!job.error && !job.session) return job.response;
+      deviceApprovals.delete(target);
+      if (job.error) throw job.error;
+      session = job.session;
+    } else {
+      deviceApprovals.get(target)?.controller.abort();
+      deviceApprovals.delete(target);
+      session = suppliedKey
+        ? { token: suppliedKey, accounts: await cloudflareAccounts(suppliedKey) }
+        : await cloudflareLogin();
     }
-    const session = suppliedKey
-      ? { token: suppliedKey, accounts: await cloudflareAccounts(suppliedKey) }
-      : await cloudflareLogin();
-    if (s) cloudflare.set(key(s), session);
-    else {
-      if (latestSetupAttempt !== attempt)
-        throw new Error(
-          'A newer Cloudflare connection was started. Select an account from that connection.',
-        );
-      setupSession = session;
-    }
+    if (cloudflareAttempts.get(target) !== attempt)
+      throw new Error('A newer Cloudflare connection was started. Select an account from that connection.');
+    if (s) cloudflare.set(target, session);
+    else setupSession = session;
     return {
-      message:
-        'Connected. Select the Cloudflare account for this installation.',
+      message: 'Connected. Select the Cloudflare account for this installation.',
       accounts: session.accounts,
     };
   }

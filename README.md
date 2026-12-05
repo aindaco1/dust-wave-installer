@@ -1,28 +1,17 @@
 # Dust Wave Installer
 
-A local browser wizard for setting up and updating independently hosted copies of Portfolio, Scheduler, Store and Pool. The owner gets the source repository, hosting account and product admin interface. The installer can be closed after setup.
+Set up Portfolio, Scheduler, Store or Pool in your own GitHub and Cloudflare accounts. Once your site is online, use its **admin dashboard** to manage it.
 
-## Open the installer
+**[Open Dust Wave Installer in your browser](https://codespaces.new/aindaco1/dust-wave-installer?quickstart=1)**
 
-Extract the archive for your operating system and open **Launch Dust Wave Installer**. It starts a local server on your computer and opens your browser. Keep the launcher window open while using the wizard. Closing it ends the session. Treat the launcher URL as private.
+## Set up a site
 
-The archive includes Node for running the wizard. Git is needed to prepare an application. Install GitHub CLI to publish a repository, check for updates or configure GitHub. Cloudflare deployment also uses npm, and the Jekyll builds use Ruby and Bundler. GitHub builds the hosted static sites. The wizard opens the providers’ own authorization and configuration screens. An operating system may ask for approval to run a downloaded launcher script. [Git](https://git-scm.com/downloads) · [GitHub CLI](https://cli.github.com/) · [Node.js](https://nodejs.org/en/download) · [Bundler](https://bundler.io/)
+1. Sign in to GitHub or [create an account](https://github.com/signup). For this private release, use an account with read access to the installer repository. Choose **Create codespace** or resume the one you used before. GitHub prepares the setup tools in a private online workspace.
+2. Open the installer link in the workspace’s **.local/OPEN-INSTALLER.md** start file. Choose an app, name the site, and approve the GitHub connection. The wizard uses your signed-in account, suggests a repository name and detects your time zone. Check the suggested admin email or enter the address you want to use.
+3. Connect Cloudflare. Choose from your domains or an available provider address, then review where the site will live. Most owners can leave the repository and Worker names as suggested. For sites on GitHub Pages, a public repository works on GitHub Free. Private Pages requires an eligible plan. Public Portfolio repositories expose saved drafts and uploads.
+4. Confirm creation. The installer creates the repository on GitHub and shows its actual name and link. Complete the service steps for your app to deploy it. Open the **admin dashboard** and bookmark it. The repository’s About section also links to the dashboard. Use it for bookings, orders, campaigns or portfolio edits.
 
-To run from a source checkout, use a supported patched Node release such as 26.12.1.
-
-```sh
-git clone --recurse-submodules https://github.com/aindaco1/dust-wave-installer.git
-cd dust-wave-installer
-npm ci
-npm start
-```
-
-## Install a product
-
-1. Choose an app and give it a name. The installer suggests a repository and Worker name and detects this device’s time zone. Pick another zone from the list if your business uses a different one. **Check this computer** lists missing tools.
-2. Choose **Create a GitHub account** if needed. Return after verifying your email, sign in, and choose **Find GitHub accounts**. Select yourself or an organization where you can create a repository. **Check repository name** checks GitHub before publishing and offers an alternative if the name is taken.
-3. Connect Cloudflare and choose an account to see its active domains and its registered Workers subdomain. Select an address and check it against existing Workers and DNS records. For Scheduler, one address serves the site and booking API. For Portfolio, Pool and Store, choose a GitHub Pages site address and a separate Worker address. You can also enter addresses manually.
-4. Review the setup, then choose **Create local installation**. **Publish** creates the repository in your account, checks the default branch and administrator access, and checks Actions for sites that use Pages. Private is the default. A public repository exposes its files, including Portfolio editor drafts and uploaded media. The generated repository has a clean history, its own README and pinned dependencies.
+You can stop the Codespace after setup. GitHub and Cloudflare keep hosting your site. To resume an unfinished installation, reopen the same Codespace. Deleting it removes its setup progress and workspace credentials. GitHub applies your account’s Codespaces allowances and charges. [Manage Codespaces](https://github.com/codespaces) · [GitHub Codespaces billing](https://docs.github.com/en/billing/concepts/product-billing/github-codespaces)
 
 | Product | Hosting and setup | What you receive |
 | --- | --- | --- |
@@ -43,11 +32,15 @@ Choose **Continue setup** to reopen an installation. The service panels are spec
 
 Use the generated project’s release instructions to replace samples and configure live operation.
 
-## What the launcher stores
+## Optional desktop setup
 
-Local projects live under `~/Dust Wave Installations/<owner>/<repo>`. The private `.state` directory beside them records resume settings, the selected account ID and resource IDs. Reconnect to Cloudflare after restarting the launcher. The discovery token stays in the launcher session. `.sources` caches pinned public source revisions. Set `DUST_WAVE_INSTALLER_HOME` to choose another directory before starting the launcher. Each Git repository contains a versioned receipt under `.dust-wave/install.json`. The owner’s editor sign-in address stays outside this receipt.
+For an editable copy on your own computer, extract the desktop archive and open **Launch Dust Wave Installer**. It includes Node for the wizard. The desktop path uses Git, GitHub CLI, npm, and Ruby and Bundler for the builds that require them. It keeps projects under `~/Dust Wave Installations/<owner>/<repo>`. To run from source, clone this repository with its submodules and run `npm ci` followed by `npm start` with a supported patched Node release. [Desktop releases](https://github.com/aindaco1/dust-wave-installer/releases)
 
-The launcher listens on loopback. Its API requires the private token issued for that launch. Provider credentials entered in the wizard stay local until the chosen action sends them to the intended provider. Worker deployment passes secrets through a temporary private file. GitHub and Wrangler manage their own local login sessions. Enabling the commerce Worker deployment workflow explicitly stores a separate Cloudflare token in the owner’s GitHub Actions secrets.
+## Where setup information goes
+
+The browser option keeps working copies, private resume settings and resource IDs inside the owner’s Codespace. The desktop option keeps this data on the owner’s computer. Both use the same product releases and setup steps. Public installation receipts live in each generated repository at `.dust-wave/install.json`. The admin email and provider credentials stay outside that receipt.
+
+The start link authorizes the current installer session. Keep it private. GitHub manages the workspace sign-in. GitHub publishing requires an additional device approval for the owner’s repositories. The wizard sends service credentials to the chosen providers; Worker deployment uses a temporary private file. Enabling the commerce Worker deployment workflow explicitly saves a separate Cloudflare token in the owner’s GitHub Actions secrets.
 
 ## Update an installation
 

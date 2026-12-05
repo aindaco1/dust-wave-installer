@@ -12,6 +12,17 @@ const view = document.querySelector('#view');
 const notice = document.querySelector('#notice');
 const navInstall = document.querySelector('#nav-install');
 const navUpdate = document.querySelector('#nav-update');
+let hosted = false;
+let hostedIntent = null;
+let identityRequest = null;
+const browserInstaller = 'https://codespaces.new/aindaco1/dust-wave-installer?quickstart=1';
+function githubIdentity(force = false) {
+  if (force || !identityRequest) {
+    identityRequest = api('POST', 'provider', { action: 'github-owners' });
+    identityRequest.catch(() => {});
+  }
+  return identityRequest;
+}
 let products = [];
 let installs = [];
 let mode = 'install';
@@ -97,7 +108,7 @@ function applyDraft() {
   try {
     sessionStorage.setItem(
       'dw-installer-draft',
-      JSON.stringify({ ...draft, customNames: [...customNames] }),
+      JSON.stringify({ ...draft, customNames: [...customNames], hostedIntent }),
     );
   } catch {
     /* Optional tab convenience. */
@@ -126,6 +137,27 @@ function choose(focus = true) {
       'Install an independent copy in your own accounts. You can return here to add another app or check for updates.',
     ),
   );
+  if (!hosted)
+    view.append(
+      el(
+        'section',
+        { class: 'browser-start' },
+        el('h2', {}, 'Install in your browser'),
+        el(
+          'p',
+          {},
+          'Sign in to GitHub and create a private Codespace. In its .local/OPEN-INSTALLER.md start file, follow the link to the installer.',
+        ),
+        el(
+          'div',
+          { class: 'stack' },
+          safeLink('Start browser setup', browserInstaller, 'button'),
+          safeLink('Create a GitHub account', 'https://github.com/signup'),
+        ),
+      ),
+      el('h2', { class: 'desktop-choice' }, 'Or install on this computer'),
+      el('p', { class: 'fine' }, 'For optional desktop setup, choose an app below.'),
+    );
   const tiles = el('div', { class: 'tiles' });
   for (const p of products) {
     const art = colors.has(p.id) ? p.id : 'portfolio';
@@ -143,6 +175,7 @@ function choose(focus = true) {
               draft = defaultDraft(p);
               discovery = {};
               customNames.clear();
+              hostedIntent = null;
             }
             configure(p);
           },
@@ -178,9 +211,17 @@ function choose(focus = true) {
         'No app releases were listed. Reopen the installer or try again.',
       ),
     );
-  if (installs.length) {
+  const resumable = [...installs];
+  if (
+    hosted &&
+    hostedIntent?.settings &&
+    !resumable.some((row) => row.requestId === hostedIntent.requestId)
+  ) {
+    resumable.unshift({ ...hostedIntent, fromTab: true });
+  }
+  if (resumable.length) {
     const list = el('ul', { class: 'resume' });
-    for (const row of installs) {
+    for (const row of resumable) {
       const data = row.settings,
         p = products.find((item) => item.id === data?.product);
       if (!p) continue;
@@ -194,13 +235,22 @@ function choose(focus = true) {
             el('b', {}, data.name),
             el('small', {}, p.name + ' · ' + data.owner + '/' + data.repo),
           ),
-          button('Continue setup', () => handoff(p, data, row), true),
+          button(
+            'Continue setup',
+            () => (hosted && !row.published ? review(p, data, {}, row) : handoff(p, data, row)),
+            true,
+          ),
         ),
       );
     }
     if (list.children.length)
       view.append(
-        el('section', { class: 'resume-section' }, el('h2', {}, 'Prepared on this computer'), list),
+        el(
+          'section',
+          { class: 'resume-section' },
+          el('h2', {}, hosted ? 'Your installations' : 'Prepared on this computer'),
+          list,
+        ),
       );
   }
   if (focus) focusTitle();
@@ -230,13 +280,109 @@ function suggestedNames(displayName, product) {
     .replace(/-$/, '');
   return { repo: slug, workerName };
 }
+async function hostedDestinations(settings, gh, cf) {
+  if (!discovery.login) throw new Error('Connect your GitHub account before reviewing your site.');
+  const suggested = cf.suggestion();
+  const selected = (key) => {
+    if (customNames.has(key) || !discovery.accountId) return settings[key];
+    return suggested?.[key] || '';
+  };
+  let siteUrl = selected('siteUrl'),
+    workerUrl = settings.product === 'scheduler' ? siteUrl : selected('workerUrl');
+  if (!siteUrl || !workerUrl) {
+    cf.openOptions();
+    throw new Error(
+      'Connect Cloudflare to find your addresses, or enter the addresses you own under Change hosting addresses.',
+    );
+  }
+  const rootHost = settings.owner.toLowerCase() + '.github.io';
+  let repo = settings.repo;
+  if (settings.product !== 'scheduler' && siteUrl === 'https://' + rootHost) {
+    if (customNames.has('repo') && repo.toLowerCase() !== rootHost) {
+      cf.openOptions();
+      throw new Error(
+        'Choose a custom site domain for this repository name, or name the repository ' +
+          rootHost +
+          '.',
+      );
+    }
+    repo = rootHost;
+  }
+  const repoCheck = await api('POST', 'provider', {
+    action: 'github-repo-check',
+    owner: settings.owner,
+    repo,
+    product: settings.product,
+  });
+  if (!repoCheck.available) {
+    if (repoCheck.suggestion && !customNames.has('repo') && repo !== rootHost)
+      repo = repoCheck.suggestion;
+    else {
+      if (repo === rootHost) cf.openOptions();
+      else gh.openOptions();
+      throw new Error(
+        repoCheck.message || 'Choose another repository name or custom site address.',
+      );
+    }
+  }
+  let workerName = settings.workerName;
+  if (discovery.accountId) {
+    const checkHosts = () =>
+      api('POST', 'provider', {
+        action: 'setup-cloudflare-check',
+        accountId: discovery.accountId,
+        product: settings.product,
+        owner: settings.owner,
+        repo,
+        workerName,
+        siteUrl,
+        workerUrl,
+      });
+    let check = await checkHosts();
+    if (
+      !check.available &&
+      suggested &&
+      !['workerName', 'workerUrl', 'siteUrl'].some((key) => customNames.has(key)) &&
+      !discovery.address?.manualSite &&
+      !discovery.address?.manualWorker
+    ) {
+      const base = settings.workerName;
+      // Only change generated host labels. Root Pages and the owner's zone stay intact.
+      const next = (address, name) => {
+        const url = new URL(address),
+          [label, ...domain] = url.hostname.split('.');
+        if (url.hostname !== rootHost && (label === base || label === base + '-api'))
+          url.hostname = [name + label.slice(base.length), ...domain].join('.');
+        return url.origin;
+      };
+      const firstSite = siteUrl,
+        firstWorker = workerUrl;
+      for (const suffix of ['-2', '-3']) {
+        workerName = base.slice(0, 42 - suffix.length).replace(/-$/, '') + suffix;
+        siteUrl = next(firstSite, workerName);
+        workerUrl = next(firstWorker, workerName);
+        check = await checkHosts();
+        if (check.available) break;
+      }
+    }
+    if (!check.available) {
+      cf.openOptions();
+      throw new Error(check.message || 'Choose another site or Worker address.');
+    }
+  }
+  const applied = { repo, siteUrl, workerName };
+  if (settings.product !== 'scheduler') applied.workerUrl = workerUrl;
+  return applied;
+}
 function configure(p) {
   mode = 'install';
   updateNav();
   clear();
   const intro = head(
     'Set up ' + p.name,
-    'Choose the name and destinations for your copy. You’ll review these details before the installer creates the local repository.',
+    hosted
+      ? 'Name your site and connect your accounts. You’ll review its address before creating it on GitHub.'
+      : 'Choose the name and destinations for your copy. You’ll review these details before the installer creates the local repository.',
     true,
   );
   const makeField = (name, label, config = {}) =>
@@ -291,7 +437,11 @@ function configure(p) {
         more: 'The Worker handles your app’s private operations. Use its HTTPS custom domain or the workers.dev address for your Cloudflare account.',
       }),
     );
-  const form = el('form', { autocomplete: 'off' });
+  const form = el('form', {
+    autocomplete: 'off',
+    novalidate: hosted,
+    class: hosted ? 'hosted-form' : null,
+  });
   function read() {
     const values = { product: p.id };
     for (const input of form.querySelectorAll('input[name]'))
@@ -304,21 +454,38 @@ function configure(p) {
     draft = read();
     applyDraft();
   }
-  const apply = (values) => {
+  const apply = (values, manual = true) => {
     for (const [key, value] of Object.entries(values)) {
       form.elements[key].value = value;
-      if (key === 'repo') customNames.add(key);
+      if (manual && (key === 'repo' || (hosted && ['owner', 'siteUrl', 'workerUrl'].includes(key))))
+        customNames.add(key);
     }
     save();
     gh.changed();
     cf.changed();
   };
   const settingsForGuide = () => (form.isConnected ? read() : draft);
-  const gh = githubGuide(discovery, settingsForGuide, apply, repository);
-  const cf = cloudflareGuide(p.id, discovery, settingsForGuide, apply, {
-    workerName,
-    addresses,
-  });
+  const guideOptions = {
+    hosted,
+    identity: hosted ? githubIdentity : null,
+    edited: (key) => customNames.has(key),
+    useSuggestion: (key) => {
+      customNames.delete(key);
+      applyDraft();
+    },
+  };
+  const gh = githubGuide(discovery, settingsForGuide, apply, repository, guideOptions);
+  const cf = cloudflareGuide(
+    p.id,
+    discovery,
+    settingsForGuide,
+    apply,
+    {
+      workerName,
+      addresses,
+    },
+    guideOptions,
+  );
   form.append(
     panel('Installation settings', identity),
     gh.section,
@@ -326,11 +493,17 @@ function configure(p) {
     el(
       'div',
       { class: 'stack' },
-      el('button', { type: 'submit', class: 'button' }, 'Review installation'),
+      el(
+        'button',
+        { type: 'submit', class: 'button' },
+        hosted ? 'Review site' : 'Review installation',
+      ),
     ),
   );
   form.addEventListener('input', (event) => {
     const key = event.target.name;
+    if (hosted && ['siteUrl', 'workerUrl', 'owner', 'adminEmail'].includes(key))
+      customNames.add(key);
     if (key === 'repo' || key === 'workerName') {
       if (event.target.value) customNames.add(key);
       else customNames.delete(key);
@@ -348,12 +521,18 @@ function configure(p) {
   });
   form.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (hosted) {
+      for (const key of ['name', 'adminEmail']) {
+        if (!form.elements[key].reportValidity()) return;
+      }
+    }
     save();
-    const settings = { ...draft };
     task({
       target: notice,
-      progress: 'Checking settings and preparing your installation plan…',
+      progress: 'Checking your settings and addresses…',
       run: async () => {
+        if (hosted) apply(await hostedDestinations(read(), gh, cf), false);
+        const settings = read();
         const data = await api('POST', 'plan', settings);
         review(p, settings, data);
       },
@@ -380,9 +559,10 @@ function configure(p) {
     back('All apps', () => choose()),
     stages(1),
     intro,
-    el('div', { class: 'book configure' }, side, form),
+    hosted ? form : el('div', { class: 'book configure' }, side, form),
   );
   focusTitle();
+  if (hosted) gh.discover();
 }
 function githubAccountActions(settings = {}) {
   const connectMsg = el('p', {
@@ -395,9 +575,7 @@ function githubAccountActions(settings = {}) {
     task({
       target: connectMsg,
       progress:
-        action === 'github-login'
-          ? 'Opening GitHub authorization…'
-          : 'Checking local GitHub sign-in…',
+        action === 'github-login' ? 'Opening GitHub authorization…' : 'Checking GitHub sign-in…',
       run: async () => {
         const data = await api('POST', 'provider', { ...settings, action });
         connectMsg.replaceChildren(
@@ -424,34 +602,81 @@ function githubAccountActions(settings = {}) {
     connectMsg,
   );
 }
-function review(p, settings, plan) {
+function review(p, settings, plan, resume) {
   clear();
+  const visibility = repositoryVisibility(settings);
+  if (hostedIntent?.visibility) visibility.select.value = hostedIntent.visibility;
+  if (resume) {
+    visibility.select.value = resume.visibility;
+    visibility.select.disabled = true;
+  }
   function install() {
     return task({
       target: notice,
-      progress:
-        'Preparing your local repository. Leave the installer open while it copies and checks the release…',
+      progress: hosted
+        ? 'Creating your repository on GitHub. Keep this tab open…'
+        : 'Preparing your local repository. Leave the installer open while it copies and checks the release…',
       run: async () => {
-        const data = await api('POST', 'install', {
+        const input = {
           ...settings,
           ...(discovery.accountId ? { onboardingAccountId: discovery.accountId } : {}),
-        });
+        };
+        let data;
+        if (hosted) {
+          const signature = JSON.stringify({ ...settings, visibility: visibility.select.value });
+          if (!resume && hostedIntent?.signature !== signature) {
+            hostedIntent = {
+              signature,
+              settings,
+              onboardingAccountId: discovery.accountId || undefined,
+              requestId: crypto.randomUUID(),
+              visibility: visibility.select.value,
+            };
+            applyDraft();
+          }
+          data = await api(
+            'POST',
+            'create-site',
+            resume
+              ? resume.fromTab
+                ? {
+                    ...resume.settings,
+                    visibility: resume.visibility,
+                    onboardingAccountId: resume.onboardingAccountId,
+                    requestId: resume.requestId,
+                  }
+                : { requestId: resume.requestId }
+              : {
+                  ...input,
+                  visibility: visibility.select.value,
+                  requestId: hostedIntent.requestId,
+                },
+          );
+          if (!data.published || !data.repositoryUrl)
+            throw new Error(
+              'GitHub has not yet confirmed the repository. Continue this request to check its status.',
+            );
+          hostedIntent = null;
+          applyDraft();
+        } else data = await api('POST', 'install', input);
         await loadInstalls();
-        handoff(p, settings, data);
+        handoff(p, data.settings || settings, data);
       },
     });
   }
   view.append(
-    back('Installation settings', () => configure(p)),
+    resume ? back('All apps', () => choose()) : back('Installation settings', () => configure(p)),
     stages(2),
     head(
-      'Review your installation',
-      'The next step creates a local repository. You choose when to publish it to GitHub and connect services.',
+      hosted ? 'Review your site' : 'Review your installation',
+      hosted
+        ? 'Create your app in your own GitHub account, then finish its services and open the admin page.'
+        : 'The next step creates a local repository. You choose when to publish it to GitHub and connect services.',
       true,
     ),
     el(
       'div',
-      { class: 'book' },
+      { class: hosted ? 'hosted-form' : 'book' },
       el(
         'div',
         {},
@@ -467,21 +692,113 @@ function review(p, settings, plan) {
             ['Time zone', settings.timezone],
           ]),
         ),
-        plan.steps?.length ? panel('Setup steps', renderSteps(plan.steps)) : null,
-        button('Create local installation', install),
+        hosted
+          ? panel('Repository visibility', visibility.element)
+          : plan.steps?.length
+            ? panel('Setup steps', renderSteps(plan.steps))
+            : null,
+        button(
+          hosted
+            ? resume
+              ? 'Continue creating site'
+              : 'Create site'
+            : 'Create local installation',
+          install,
+        ),
+      ),
+      hosted
+        ? null
+        : el(
+            'aside',
+            { class: 'sidebar' },
+            el('h2', {}, 'GitHub account'),
+            el(
+              'p',
+              {},
+              'You can prepare the local copy before signing in. Publishing later uses the GitHub CLI account on this computer.',
+            ),
+            githubAccountActions(settings),
+          ),
+    ),
+  );
+  focusTitle();
+}
+function repositoryVisibility(settings) {
+  const visibility = el(
+    'select',
+    { id: 'publish-visibility', name: 'visibility', 'aria-describedby': 'visibility-hint' },
+    el('option', { value: 'private' }, 'Private'),
+    el('option', { value: 'public' }, 'Public'),
+  );
+  return {
+    select: visibility,
+    element: el(
+      'div',
+      {},
+      el(
+        'div',
+        { class: 'spaced' },
+        el('label', { for: 'publish-visibility' }, 'Visibility for the new repository'),
+        visibility,
       ),
       el(
-        'aside',
-        { class: 'sidebar' },
-        el('h2', {}, 'GitHub account'),
-        el(
-          'p',
-          {},
-          'You can prepare the local copy before signing in. Publishing later uses the GitHub CLI account on this computer.',
-        ),
-        githubAccountActions(settings),
+        'p',
+        { id: 'visibility-hint', class: 'hint' },
+        (settings.product !== 'scheduler'
+          ? 'On GitHub Free, choose Public to publish with GitHub Pages. Private Pages requires an eligible GitHub plan. '
+          : '') +
+          (settings.product === 'portfolio'
+            ? 'A public repository exposes every committed file, including saved editor drafts and uploaded media.'
+            : 'A public repository exposes every committed file.'),
       ),
     ),
+  };
+}
+function hostedHandoff(p, settings, data) {
+  const status = el('p', { class: 'receipt', role: 'status' });
+  const showStatus = (deployed) => {
+    status.textContent = deployed
+      ? p.id === 'scheduler'
+        ? 'Your Worker is deployed. Open the admin page to finish setup.'
+        : 'Your Worker is deployed. Check the GitHub Pages build before opening the public site and admin page.'
+      : 'Your repository is ready. Complete the service steps below to deploy the site and enable its admin page.';
+  };
+  showStatus(data.deployed);
+  const adminUrl = new URL('/admin/', settings.siteUrl).href;
+  view.append(
+    back('All apps', () => choose()),
+    stages(3),
+    head(
+      settings.name,
+      'Your ' + p.name + ' installation belongs to ' + settings.owner + '.',
+      true,
+    ),
+    panel(
+      'Your site',
+      status,
+      el(
+        'div',
+        { class: 'stack spaced' },
+        safeLink('Open ' + p.name + ' admin', adminUrl, 'button'),
+        safeLink('Open public site', settings.siteUrl),
+        data.repositoryUrl ? safeLink('Open GitHub repository', data.repositoryUrl) : null,
+      ),
+      data.message ? el('p', { class: 'hint' }, data.message) : null,
+      data.links?.length
+        ? links(
+            data.links.filter(
+              (link) =>
+                link.url !== data.repositoryUrl &&
+                link.url !== adminUrl &&
+                link.url !== settings.siteUrl,
+            ),
+          )
+        : null,
+    ),
+    providerSetup(settings, data.onboardingAccountId || '', {
+      hosted: true,
+      onDeploy: () => showStatus(true),
+    }),
   );
   focusTitle();
 }
@@ -490,18 +807,15 @@ function handoff(p, settings, data) {
   updateNav();
   clear();
   current = { p, settings, data };
+  if (hosted) return hostedHandoff(p, settings, data);
   const result = el('div', {
     class: 'result',
     role: 'status',
     'aria-live': 'polite',
     tabindex: '-1',
   });
-  const visibility = el(
-    'select',
-    { id: 'publish-visibility', name: 'visibility', 'aria-describedby': 'visibility-hint' },
-    el('option', { value: 'private' }, 'Private'),
-    el('option', { value: 'public' }, 'Public'),
-  );
+  const choice = repositoryVisibility(settings);
+  const visibility = choice.select;
   const publish = () =>
     task({
       target: result,
@@ -556,22 +870,7 @@ function handoff(p, settings, data) {
           settings.repo +
           '. A retry preserves the existing repository’s visibility.',
       ),
-      el(
-        'div',
-        { class: 'spaced' },
-        el('label', { for: 'publish-visibility' }, 'Visibility for the new repository'),
-        visibility,
-      ),
-      el(
-        'p',
-        { id: 'visibility-hint', class: 'hint' },
-        (settings.product !== 'scheduler'
-          ? 'GitHub Pages from a private repository requires an eligible GitHub plan. '
-          : '') +
-          (settings.product === 'portfolio'
-            ? 'A public repository exposes every committed file, including saved editor drafts and uploaded media.'
-            : 'A public repository exposes every committed file.'),
-      ),
+      choice.element,
       el('div', { class: 'stack spaced' }, publishButton),
       result,
     ),
@@ -725,7 +1024,8 @@ document.addEventListener('keydown', (event) => {
 try {
   const saved = JSON.parse(sessionStorage.getItem('dw-installer-draft') || 'null');
   if (saved && typeof saved === 'object') {
-    const { customNames: edited, ...values } = saved;
+    const { customNames: edited, hostedIntent: savedIntent, ...values } = saved;
+    hostedIntent = savedIntent || null;
     draft = values;
     const suggestions = suggestedNames(String(values.name || ''), values.product);
     const inferred = Object.keys(suggestions).filter(
@@ -738,6 +1038,8 @@ try {
 }
 try {
   const catalog = await api('GET', 'catalog');
+  hosted = catalog.hosted === true;
+  if (hosted) githubIdentity();
   products = Array.isArray(catalog.products) ? catalog.products : [];
   await loadInstalls();
   choose(false);

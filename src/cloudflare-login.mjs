@@ -1,4 +1,7 @@
-import { access } from 'node:fs/promises';
+import { access, mkdtemp, rm } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { stripVTControlCharacters } from 'node:util';
+import { runCapturedProcess } from '@dustwave/node-core/process';
 import { fileURLToPath } from 'node:url';
 import { join, delimiter } from 'node:path';
 import { run, home, directory } from './runtime.mjs';
@@ -87,4 +90,96 @@ export async function cloudflareAccounts(token) {
     token,
   );
   return rows.map(({ id, name }) => ({ id, name }));
+}
+// Wrangler owns the device grant and polling. Expose just its approval URL and user code to the browser.
+export function devicePrompt(output) {
+  const match = stripVTControlCharacters(output).match(
+    /please visit:\s*(https:\/\/[^\s]+)\s+and enter the code:\s*([a-z\d-]{4,24})(?=\s)/i,
+  );
+  if (!match) return;
+  const url = new URL(match[1]);
+  if (
+    url.origin !== 'https://dash.cloudflare.com' ||
+    url.username ||
+    url.password
+  )
+    return;
+  return {
+    pendingApproval: true,
+    message:
+      'Enter ' +
+      match[2] +
+      ' in Cloudflare. After approval, return here and check the connection.',
+    links: [{ label: 'Approve setup in Cloudflare', url: url.href }],
+  };
+}
+
+export async function hostedCloudflareLogin(showPrompt, signal) {
+  const cli = await wranglerCli();
+  // With a legacy profile Wrangler ignores XDG_CONFIG_HOME. Preserve the owner's saved login in that case.
+  if (
+    await access(join(homedir(), '.wrangler')).then(
+      () => true,
+      () => false,
+    )
+  )
+    throw new Error(
+      'This workspace already has a legacy Wrangler login. Connect with a scoped Cloudflare token instead.',
+    );
+  const dir = await mkdtemp(join(tmpdir(), 'dust-wave-cf-login-'));
+  const env = {
+    PATH: process.env.PATH,
+    XDG_CONFIG_HOME: dir,
+    NO_COLOR: '1',
+    WRANGLER_SEND_METRICS: 'false',
+  };
+  let tail = '';
+  const observe = (chunk) => {
+    tail = (tail + chunk.toString()).slice(-2048);
+    const prompt = devicePrompt(tail);
+    if (prompt) showPrompt(prompt);
+  };
+  try {
+    await runCapturedProcess(
+      process.execPath,
+      [cli, 'login', '--device', '--browser=false', '--use-keyring=false'],
+      {
+        cwd: dir,
+        env,
+        signal,
+        timeoutMs: 600000,
+        maximumOutputBytes: 65536,
+        processGroup: true,
+        streams: [
+          { name: 'stdout', capture: false, onData: observe },
+          { name: 'stderr', capture: false, onData: observe },
+        ],
+      },
+    );
+    const result = await runCapturedProcess(
+      process.execPath,
+      [cli, 'auth', 'token', '--json'],
+      {
+        cwd: dir,
+        env,
+        signal,
+        maximumOutputBytes: 32768,
+        timeoutMs: 15000,
+        processGroup: true,
+      },
+    );
+    const auth = JSON.parse(result.stdout);
+    if (auth.type !== 'oauth' || !auth.token)
+      throw new Error('Missing Cloudflare approval.');
+    return {
+      token: auth.token,
+      accounts: await cloudflareAccounts(auth.token),
+    };
+  } catch {
+    throw new Error(
+      'Cloudflare authorization did not finish. Connect again or use a scoped token.',
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }

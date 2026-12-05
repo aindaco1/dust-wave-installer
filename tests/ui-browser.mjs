@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { onboardingFixture, exerciseOnboarding } from './onboarding-browser.mjs';
+import { exerciseHosted } from './hosted-browser.mjs';
 import { googleFixture, exerciseGoogleCalendar } from './google-calendar-browser.mjs';
 import { emailPaymentsFixture, exerciseResend, exerciseStripe } from './email-payments-browser.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -148,6 +149,10 @@ try {
   await page.goto(origin + '/#token=' + token);
   await page.getByRole('heading', { name: 'Choose an app' }).waitFor();
   assert.equal(new URL(page.url()).hash, '');
+  assert.equal(
+    await page.getByRole('link', { name: 'Start browser setup' }).getAttribute('href'),
+    'https://codespaces.new/aindaco1/dust-wave-installer?quickstart=1',
+  );
   await accessibility('desktop catalog');
   if (output) await page.screenshot({ path: join(output, 'catalog.png') });
   // macOS WebKit uses Option-Tab for links when system keyboard navigation is at its default.
@@ -362,6 +367,7 @@ try {
   await page.getByRole('heading', { name: 'Choose an app' }).waitFor();
   assert.equal(new URL(page.url()).hash, '');
   await exerciseOnboarding({ browser, origin, token, calls, accessibility, checks });
+  await exerciseHosted({ browser, origin, token, accessibility, checks });
   assert.deepEqual(pageErrors, []);
   checks.push(
     'API authorization verified on ' + calls.length + ' requests; zero browser exceptions.',

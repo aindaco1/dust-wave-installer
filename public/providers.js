@@ -134,9 +134,9 @@ function panel(settings, definition, { onResult, onStart, panels }) {
       target: result,
       progress: action.progress,
       run: async () => {
-        definition.check?.(values);
+        definition.check?.(values, action);
         const data = await api('POST', 'provider', { ...settings, ...values, action: action.id });
-        if (data.url) lastAction.textContent = 'Continue approval';
+        if (data.url || data.pendingApproval) lastAction.textContent = 'Continue approval';
         else if (data.status) {
           lastAction.textContent = String(data.status).replace(/[-_]/g, ' ');
           lastAction.classList.toggle(
@@ -219,7 +219,11 @@ function panel(settings, definition, { onResult, onStart, panels }) {
   );
 }
 
-export function providerSetup(settings, onboardingAccountId = '') {
+export function providerSetup(
+  settings,
+  onboardingAccountId = '',
+  { hosted = false, onDeploy } = {},
+) {
   const repoUrl =
     'https://github.com/' +
     encodeURIComponent(settings.owner) +
@@ -263,12 +267,27 @@ export function providerSetup(settings, onboardingAccountId = '') {
       },
       fields: [cfAccount, cfToken],
       links: cfLinks,
+      check: (values, action) => {
+        if (action.token && !values.cloudflareToken)
+          throw new Error('Enter your scoped setup token first.');
+      },
       actions: [
         {
           id: 'cf-check',
           label: 'Check Cloudflare account',
           progress: 'Checking Cloudflare access…',
         },
+        ...(hosted
+          ? [
+              {
+                id: 'cloudflare-connect',
+                token: true,
+                inputs: ['cloudflareToken'],
+                label: 'Connect using a scoped token',
+                progress: 'Checking this token’s Cloudflare accounts…',
+              },
+            ]
+          : []),
       ],
     },
   ];
@@ -515,6 +534,13 @@ export function providerSetup(settings, onboardingAccountId = '') {
     });
   const panels = el('div', { class: 'panel providers' });
   function onResult(action, data, values) {
+    if (action === 'cloudflare-connect' && data.pendingApproval) {
+      return button(
+        'Check Cloudflare approval',
+        () => panels.querySelector('[data-provider="cf-check"] form > button').click(),
+        true,
+      );
+    }
     if (action === 'cloudflare-connect' && Array.isArray(data.accounts)) {
       const accounts = data.accounts.filter((account) => /^[a-f0-9]{32}$/i.test(account?.id));
       if (!accounts.length)
@@ -544,6 +570,10 @@ export function providerSetup(settings, onboardingAccountId = '') {
           true,
         ),
       );
+      if (hosted && choices.length === 1) {
+        choices[0].click();
+        return selected;
+      }
       return el(
         'div',
         {},
@@ -552,7 +582,10 @@ export function providerSetup(settings, onboardingAccountId = '') {
         selected,
       );
     }
-    if (action === 'deploy') email.finish(panels);
+    if (action === 'deploy') {
+      email.finish(panels);
+      onDeploy?.();
+    }
     if (action.startsWith('email-')) return email.result(action, data, values, panels);
     if (action === 'stripe-sandbox' && data.stripeAccountId)
       return copyValue('Stripe sandbox account', data.stripeAccountId);
@@ -567,6 +600,7 @@ export function providerSetup(settings, onboardingAccountId = '') {
     if (isScheduler && def.actions[0].id === 'deploy') {
       panels.append(
         googleCalendarPanel(settings, {
+          hosted,
           copyValue,
           setCredentials: (credentials) => {
             for (const key of ['googleClientId', 'googleClientSecret']) {

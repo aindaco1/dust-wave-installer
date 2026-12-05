@@ -1,7 +1,7 @@
 {
   "name": "dust-wave-installer",
-  "version": "0.1.3",
-  "description": "Local setup and updates for independently hosted Dust Wave apps",
+  "version": "0.2.0",
+  "description": "Guided setup and updates for independently hosted Dust Wave apps",
   "private": true,
   "type": "module",
   "engines": {

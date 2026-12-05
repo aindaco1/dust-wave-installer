@@ -24,11 +24,29 @@ const assets = new Map([
   ['/style.css', 'style.css'],
 ]);
 const mime = { html: 'text/html', js: 'text/javascript', css: 'text/css' };
-export async function launch({ port = 0, open = false } = {}) {
+export const codespacesPort = 4317;
+
+export function codespaceOrigin(env) {
+  const name = env.CODESPACE_NAME || '';
+  const domain = env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN;
+  if (env.CODESPACES !== 'true' || domain !== 'app.github.dev' ||
+      !/^[a-z0-9](?:[a-z0-9-]{0,56}[a-z0-9])?$/.test(name)) {
+    throw new Error('Open this workspace in a GitHub.com Codespace to use the hosted installer.');
+  }
+  return 'https://' + name + '-' + codespacesPort + '.' + domain;
+}
+
+export async function launch({
+  port, open = false, codespaces, createSite = async (input, conn) =>
+    (await import('./hosted-site.mjs')).createHostedSite(input, conn),
+} = {}) {
   const token = randomBytes(32).toString('base64url'),
     busy = new Set();
-  let origin;
-  const conn = connections(() => origin);
+  const hosted = Boolean(codespaces);
+  let origin = hosted ? codespaceOrigin(codespaces) : undefined;
+  const hosts = new Set();
+  const hostedLock = 'hosted:create-site';
+  const conn = connections(() => origin, { hosted });
   const server = http.createServer(async (req, res) => {
     const send = (status, type, body) => {
       res.writeHead(status, { 'Content-Type': type + '; charset=utf-8' });
@@ -41,10 +59,11 @@ export async function launch({ port = 0, open = false } = {}) {
       'Content-Security-Policy',
       "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' https://github.com; img-src 'self' data:; connect-src 'self'",
     );
-    if (!origin || req.headers.host !== new URL(origin).host)
+    if (!hosts.has(req.headers.host))
       return send(403, 'text/plain', 'Open the installer from its launcher.');
     try {
       const url = new URL(req.url, origin);
+      if (url.origin !== origin) return send(403, 'text/plain', 'Invalid installer origin.');
       if (req.method === 'GET' && assets.has(url.pathname)) {
         const file = assets.get(url.pathname);
         return send(
@@ -69,8 +88,8 @@ export async function launch({ port = 0, open = false } = {}) {
       }
       if (!url.pathname.startsWith('/api/'))
         return send(404, 'text/plain', 'Page not found.');
-      const presented = Buffer.from(req.headers.authorization || ''),
-        expected = Buffer.from('Bearer ' + token);
+      const presented = Buffer.from((hosted ? req.headers['x-dust-wave-session'] : req.headers.authorization) || ''),
+        expected = Buffer.from(hosted ? token : 'Bearer ' + token);
       if (
         (req.headers.origin && req.headers.origin !== origin) ||
         presented.length !== expected.length ||
@@ -80,7 +99,9 @@ export async function launch({ port = 0, open = false } = {}) {
           403,
           'application/json',
           JSON.stringify({
-            error: 'Reopen the launcher to authorize this tab.',
+            error: hosted
+              ? 'Reopen the private link in .local/OPEN-INSTALLER.md in your Codespace.'
+              : 'Reopen the launcher to authorize this tab.',
           }),
         );
       let result;
@@ -96,13 +117,16 @@ export async function launch({ port = 0, open = false } = {}) {
             };
           }),
         );
-        result = { products };
+        result = { products, hosted };
       } else if (req.method === 'GET' && url.pathname === '/api/installations')
         result = await installations();
       else if (
         req.method === 'POST' &&
         req.headers['content-type']?.split(';')[0] === 'application/json'
       ) {
+        const creating = url.pathname === '/api/create-site';
+        if (creating && !hosted)
+          return send(404, 'application/json', JSON.stringify({ error: 'Create Site requires a Codespace.' }));
         const webRequest = new Request(origin + url.pathname, {
           method: 'POST',
           headers: req.headers,
@@ -110,13 +134,16 @@ export async function launch({ port = 0, open = false } = {}) {
           duplex: 'half',
         });
         const input = await readJsonObject(webRequest, 32768);
-        const key = (input.owner + '/' + input.repo).toLowerCase();
-        if (busy.has(key))
+        const key = creating ? hostedLock : (input.owner + '/' + input.repo).toLowerCase();
+        if (busy.has(key) || busy.has(hostedLock) || (creating && busy.size))
           throw new Error('Another step for this installation is running.');
         busy.add(key);
         try {
           const perform = async () => {
             switch (url.pathname) {
+              case '/api/create-site':
+                result = await createSite(input, conn);
+                break;
               case '/api/plan':
                 result = plan(input);
                 break;
@@ -155,11 +182,7 @@ export async function launch({ port = 0, open = false } = {}) {
                 });
                 break;
               default:
-                return send(
-                  404,
-                  'application/json',
-                  JSON.stringify({ error: 'Unknown installer action.' }),
-                );
+                throw Object.assign(new Error('Unknown installer action.'), { status: 404 });
             }
           };
           if (url.pathname === '/api/plan') await perform();
@@ -176,20 +199,27 @@ export async function launch({ port = 0, open = false } = {}) {
       send(200, 'application/json', JSON.stringify(result));
     } catch (error) {
       send(
-        error.status === 413 ? 413 : 400,
+        [404, 413].includes(error.status) ? error.status : 400,
         'application/json',
-        JSON.stringify({ error: publicError(error) }),
+        JSON.stringify({ error: publicError(error, { hosted }) }),
       );
     }
   });
   server.requestTimeout = 120000;
   await new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(port, '127.0.0.1', resolve);
+    server.listen(port ?? (hosted ? codespacesPort : 0), '127.0.0.1', resolve);
   });
-  origin = 'http://127.0.0.1:' + server.address().port;
+  const loopback = '127.0.0.1:' + server.address().port;
+  origin ||= 'http://' + loopback;
+  hosts.add(loopback);
+  if (hosted) {
+    // The forwarding proxy may retain the public Host or use a loopback Host.
+    hosts.add(new URL(origin).host);
+    hosts.add('localhost:' + codespacesPort);
+  }
   const url = origin + '/#token=' + token;
-  if (open) openBrowser(url);
+  if (open && !hosted) openBrowser(url);
   return { server, url, origin, token, drain: installServerDrain({ server }) };
 }
 if (

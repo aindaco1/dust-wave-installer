@@ -5,6 +5,7 @@ import { ghApi } from './projects.mjs';
 
 const ownersQuery = `query($endCursor: String) {
   viewer {
+    id
     login
     organizations(first: 100, after: $endCursor) {
       nodes { login viewerCanCreateRepositories }
@@ -13,7 +14,10 @@ const ownersQuery = `query($endCursor: String) {
   }
 }`;
 
-export async function githubOwners(github = ghApi) {
+export async function githubOwners(
+  github = ghApi,
+  { includeEmail = true } = {},
+) {
   let pages;
   try {
     pages = await github(
@@ -40,12 +44,34 @@ export async function githubOwners(github = ghApi) {
     for (const org of page.data.viewer.organizations.nodes) {
       if (org.viewerCanCreateRepositories) logins.add(org.login);
     }
-  return { login, owners: [...logins].map((login) => ({ login })) };
+  let email;
+  if (includeEmail) {
+    try {
+      const addresses = await github(
+        'user/emails?per_page=100',
+        '--paginate',
+        '--slurp',
+      );
+      email = addresses
+        .flat()
+        .find((row) => row.primary === true && row.verified === true)?.email;
+    } catch {
+      // The Codespace or OAuth token may have repository access without email access.
+    }
+  }
+  return {
+    login,
+    actorId: pages[0].data.viewer.id,
+    owners: [...logins].map((login) => ({ login })),
+    ...(typeof email === 'string' && /^[^\s<>@]+@[^\s<>@]+$/.test(email)
+      ? { email }
+      : {}),
+  };
 }
 
 export async function githubRepoCheck(input, github = ghApi) {
   const { owner, repo } = destination(input);
-  const { owners } = await githubOwners(github);
+  const { owners } = await githubOwners(github, { includeEmail: false });
   if (!owners.some((o) => o.login.toLowerCase() === owner.toLowerCase()))
     return {
       available: false,

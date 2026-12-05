@@ -11,7 +11,7 @@ const result = () => el('p', { class: 'result', role: 'status', tabindex: '-1' }
 const row = (...nodes) => el('div', { class: 'stack spaced' }, ...nodes);
 const title = (text) => el('h3', { class: 'spaced' }, text);
 
-export function googleCalendarPanel(settings, { copyValue, setCredentials }) {
+export function googleCalendarPanel(settings, { copyValue, setCredentials, hosted = false }) {
   const callback = googleCallback(settings.siteUrl);
   const project = el('input', {
     id: 'google-project',
@@ -223,10 +223,17 @@ export function googleCalendarPanel(settings, { copyValue, setCredentials }) {
     el(
       'p',
       {},
-      'Enable Calendar API in the same project as the client. With Google Cloud CLI already signed in, the installer can find the project and enable the API for you. You can also use Google Cloud Console.',
+      hosted
+        ? 'Open Google Cloud Console and enable Calendar API for the same project as your web client.'
+        : 'Enable Calendar API in the same project as the client. With Google Cloud CLI already signed in, the installer can find the project and enable the API for you. You can also use Google Cloud Console.',
     ),
-    row(button('Find Google Cloud projects', find, true)),
-    safeLink('Install Google Cloud CLI (optional)', 'https://cloud.google.com/sdk/docs/install'),
+    hosted ? null : row(button('Find Google Cloud projects', find, true)),
+    hosted
+      ? null
+      : safeLink(
+          'Install Google Cloud CLI (optional)',
+          'https://cloud.google.com/sdk/docs/install',
+        ),
     tools,
     accountText,
     projects,
@@ -235,7 +242,9 @@ export function googleCalendarPanel(settings, { copyValue, setCredentials }) {
     el(
       'p',
       { class: 'hint', id: 'google-project-help' },
-      'Choose a listed project, enter its ID from the Google project selector, or let the client file below fill it in. Check the project name in Console before enabling the API.',
+      hosted
+        ? 'Enter the project ID from Google Cloud Console or load your client file below.'
+        : 'Choose a listed project, enter its ID from the Google project selector, or let the client file below fill it in. Check the project name in Console before enabling the API.',
     ),
     serviceButtons,
     service,

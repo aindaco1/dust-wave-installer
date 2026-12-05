@@ -194,7 +194,8 @@ export async function provider(
   if (['google-projects', 'google-calendar-status', 'google-calendar-enable'].includes(action))
     return googleCalendar(input, s);
   if (action === 'github-repo-settings') return checkPublishedRepository(s);
-  if (action === 'cloudflare-connect') return connectCloudflare(s);
+  if (action === 'cloudflare-connect')
+    return connectCloudflare(s, input.cloudflareToken && credential(input.cloudflareToken, 'your Cloudflare setup token'));
   if (!input.cloudflareToken)
     input = { ...input, cloudflareToken: cloudflareKey?.(s, input.accountId) };
   if (action === 'github-manifest') return githubManifest(s);

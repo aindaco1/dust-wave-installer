@@ -910,3 +910,37 @@ code,
 .last-action.follow-up {
   color: var(--muted);
 }
+
+.browser-start {
+  padding: clamp(18px, 3vw, 32px);
+  margin: 20px 0 30px;
+  background: #e0eade;
+  border: 1px solid #a5b7a4;
+  border-radius: 9px;
+}
+.browser-start p {
+  max-width: 61ch;
+  margin: 8px 0 16px;
+}
+.desktop-choice {
+  margin-bottom: 5px;
+}
+.desktop-choice + p {
+  margin-bottom: 15px;
+}
+.guide-options {
+  margin-top: 14px;
+}
+.guide-options > summary {
+  width: fit-content;
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  padding-block: 6px;
+  font-size: 14px;
+}
+
+.hosted-form {
+  max-width: 780px;
+}

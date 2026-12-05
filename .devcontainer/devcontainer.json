@@ -1,0 +1,20 @@
+{
+  "name": "Dust Wave Installer",
+  "image": "mcr.microsoft.com/devcontainers/ruby:4.1.7-3.3-bookworm@sha256:fdb62ab448aef455f0230dd1c3b9ca57485d48f3b0d75a38a5856d83634ef66d",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": { "version": "26.12.1" },
+    "ghcr.io/devcontainers/features/github-cli:1": { "version": "2.106.1" }
+  },
+  "remoteUser": "vscode",
+  "postCreateCommand": ["sh", ".devcontainer/prepare.sh"],
+  "postStartCommand": ["node", ".devcontainer/start.mjs"],
+  "waitFor": "postStartCommand",
+  "forwardPorts": [4317],
+  "portsAttributes": {
+    "4317": { "label": "Dust Wave Installer", "protocol": "http", "onAutoForward": "silent" }
+  },
+  "otherPortsAttributes": { "onAutoForward": "ignore" },
+  "customizations": {
+    "codespaces": { "openFiles": [".local/OPEN-INSTALLER.md"] }
+  }
+}

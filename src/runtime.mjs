@@ -68,11 +68,13 @@ export const git = (cwd, ...args) =>
     ],
     { cwd, timeout: 600000 },
   );
-export function publicError(error) {
+export function publicError(error, { hosted = false } = {}) {
   if (error.kind === 'exit' && /refusing to allow.*workflow|workflow[s]? (?:scope|permission)/i.test(error.stderr || ''))
     return 'Sign in to GitHub again and allow workflow access so the installer can publish this app’s deployment files. Then retry.';
   if (error.kind === 'spawn')
-    return 'A required command could not start. Check that Git and GitHub CLI are installed.';
+    return hosted
+      ? 'A setup tool could not start in your GitHub workspace. Restart the Codespace and reopen the installer.'
+      : 'A required command could not start. Check that Git and GitHub CLI are installed.';
   if (error.kind === 'exit')
     return 'The command failed. Check the selected account, repository access, and network connection, then retry.';
   if (error.kind)
@@ -83,7 +85,7 @@ export function publicError(error) {
     );
   if (error.code && /^E[A-Z]+$/.test(error.code))
     return (
-      'Could not access the local installation files (' + error.code + ').'
+      'Could not access the installation files (' + error.code + ').'
     );
   return error.message || 'The operation could not finish.';
 }

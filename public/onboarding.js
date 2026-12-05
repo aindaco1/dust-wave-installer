@@ -16,7 +16,7 @@ function request(target, action, values, progress, done) {
       target.replaceChildren();
       if (data.message) target.append(el('p', {}, data.message));
       if (data.links?.length) target.append(links(data.links));
-      done?.(data);
+      await done?.(data);
     },
   });
 }
@@ -115,7 +115,8 @@ function displayChoice(id, label, items, selected, applyLabel, apply) {
   );
 }
 
-export function githubGuide(state, read, apply, fields) {
+export function githubGuide(state, read, apply, fields, options = {}) {
+  const hosted = !!options.identity;
   const status = resultBox();
   const choices = el('div');
   const check = resultBox();
@@ -136,20 +137,34 @@ export function githubGuide(state, read, apply, fields) {
       ),
     );
   }
+  function found(data) {
+    state.owners = data.owners || [];
+    state.login = data.login;
+    const personal = state.owners.some((owner) => owner.login === data.login);
+    const fill = {};
+    if (!read().owner && personal && (!hosted || !options.edited('owner'))) fill.owner = data.login;
+    if (hosted && !read().adminEmail && !options.edited('adminEmail') && data.email)
+      fill.adminEmail = data.email;
+    if (Object.keys(fill).length) apply(fill, false);
+    displayOwners();
+    status.textContent = hosted
+      ? 'Signed in as ' +
+        data.login +
+        '.' +
+        (read().owner
+          ? ' Your site will belong to ' + read().owner + '.'
+          : ' Choose your repository owner below.')
+      : fill.owner
+        ? 'Filled in your GitHub username. You can choose a different owner below.'
+        : state.owners.length
+          ? 'Choose the account that will own this repository.'
+          : 'GitHub returned no accounts. Check your sign-in or enter the owner below.';
+  }
   const find = () => {
     state.owners = [];
     displayOwners();
-    return request(status, 'github-owners', {}, 'Finding your GitHub accounts…', (data) => {
-      state.owners = data.owners || [];
-      state.login = data.login;
-      const fillPersonal = !read().owner && state.owners.some(owner => owner.login === data.login);
-      if (fillPersonal) apply({owner:data.login});
-      displayOwners();
-      status.textContent = fillPersonal
-        ? 'Filled in your GitHub username. You can choose a different owner below.'
-        : state.owners.length ? 'Choose the account that will own this repository.'
-        : 'GitHub returned no accounts. Check your sign-in or enter the owner below.';
-    });
+    if (hosted) return discover(true);
+    return request(status, 'github-owners', {}, 'Finding your GitHub accounts…', found);
   };
   displayOwners();
   const init = button(
@@ -159,7 +174,17 @@ export function githubGuide(state, read, apply, fields) {
       displayOwners();
       return request(status, 'github-login', {}, 'Opening GitHub sign-in…', (data) => {
         if (data.url) status.append(safeLink('Continue on GitHub', data.url));
-        status.append(notice('After approval, return here and choose Find GitHub accounts.'));
+        status.append(
+          notice(
+            hosted
+              ? 'Approve access on GitHub, then return here to continue.'
+              : 'After approval, return here and choose Find GitHub accounts.',
+          ),
+        );
+        if (hosted) {
+          init.hidden = true;
+          again.hidden = false;
+        }
       });
     },
     true,
@@ -203,23 +228,68 @@ export function githubGuide(state, read, apply, fields) {
     },
     true,
   );
-  const section = el(
-    'section',
-    { class: 'panel guide' },
-    el('h2', {}, 'GitHub repository'),
-    notice(
-      'GitHub stores the files for your installation. Sign in, then find your personal account or organization. You can also enter the owner below.',
-    ),
-    safeLink('Create a GitHub account', 'https://github.com/signup'),
-    row(init, button('Find GitHub accounts', find, true)),
-    status,
+  const again = button('I’ve approved GitHub access', find, true);
+  const overrides = el(
+    'details',
+    { class: 'guide-options' },
+    el('summary', {}, 'Change GitHub account or repository'),
     choices,
     fields,
     row(repoCheck),
     check,
   );
+  const section = hosted
+    ? el(
+        'section',
+        { class: 'panel guide' },
+        el('h2', {}, 'GitHub account'),
+        status,
+        row(init, again),
+        overrides,
+      )
+    : el(
+        'section',
+        { class: 'panel guide' },
+        el('h2', {}, 'GitHub repository'),
+        notice(
+          'GitHub stores the files for your installation. Sign in, then find your personal account or organization. You can also enter the owner below.',
+        ),
+        safeLink('Create a GitHub account', 'https://github.com/signup'),
+        row(init, button('Find GitHub accounts', find, true)),
+        status,
+        choices,
+        fields,
+        row(repoCheck),
+        check,
+      );
+  if (hosted) {
+    init.hidden = true;
+    again.hidden = true;
+  }
+  async function discover(force = false) {
+    status.textContent = 'Finding your GitHub account…';
+    try {
+      const data = await options.identity(force);
+      if (!section.isConnected) return;
+      if (!data.login) throw new Error('GitHub requires sign-in.');
+      found(data);
+      init.hidden = true;
+      again.hidden = true;
+    } catch {
+      if (!section.isConnected) return;
+      state.owners = [];
+      state.login = '';
+      status.textContent = 'Sign in to GitHub to create a repository in your account.';
+      init.hidden = false;
+      again.hidden = true;
+    }
+  }
   return {
     section,
+    discover,
+    openOptions() {
+      overrides.open = true;
+    },
     changed() {
       check.replaceChildren();
     },
@@ -232,7 +302,8 @@ function pages(owner) {
     : '';
 }
 
-export function cloudflareGuide(product, state, read, apply, fields) {
+export function cloudflareGuide(product, state, read, apply, fields, options = {}) {
+  const hosted = options.hosted;
   const staticSite = product !== 'scheduler';
   const region = resultBox(),
     selection = el('div'),
@@ -240,6 +311,7 @@ export function cloudflareGuide(product, state, read, apply, fields) {
   const pagesHint = el('p', { class: 'hint' }),
     pagesStatus = resultBox();
   let changedPreview = () => {};
+  let proposalForReview = () => null;
   const root =
     staticSite &&
     el(
@@ -278,7 +350,7 @@ export function cloudflareGuide(product, state, read, apply, fields) {
   }
   const accountChoices = () => {
     selection.replaceChildren();
-    if (!state.accounts?.length) return;
+    if (!state.accounts?.length || (hosted && state.accounts.length === 1)) return;
     selection.append(
       displayChoice(
         'cf-accounts',
@@ -286,29 +358,12 @@ export function cloudflareGuide(product, state, read, apply, fields) {
         state.accounts.map((a) => ({ value: a.id, label: a.name || a.id })),
         state.accountId,
         'Find domains and addresses',
-        (accountId) => {
-          state.accountId = '';
-          state.discovery = null;
-          state.address = null;
-          renderAddress();
-          request(
-            region,
-            'setup-cloudflare-domains',
-            { accountId },
-            'Looking up domains and the workers.dev address…',
-            (data) => {
-              state.accountId = accountId;
-              state.discovery = data;
-              if (!data.message)
-                region.prepend(
-                  'Selected ' +
-                    (state.accounts.find((a) => a.id === accountId)?.name || accountId) +
-                    '.',
-                );
-              renderAddress();
-            },
-          );
-        },
+        (accountId) =>
+          task({
+            target: region,
+            progress: 'Looking up hosting addresses…',
+            run: () => loadDomains(accountId),
+          }),
       ),
     );
     selection.querySelector('select').addEventListener('change', () => {
@@ -319,9 +374,38 @@ export function cloudflareGuide(product, state, read, apply, fields) {
       region.textContent = 'Choose Find domains and addresses to use this account.';
     });
   };
+  async function loadDomains(accountId) {
+    state.accountId = '';
+    state.discovery = null;
+    state.address = null;
+    renderAddress();
+    const data = await api('POST', 'provider', { action: 'setup-cloudflare-domains', accountId });
+    state.accountId = accountId;
+    state.discovery = data;
+    region.replaceChildren(
+      notice(
+        'Selected ' + (state.accounts.find((a) => a.id === accountId)?.name || accountId) + '.',
+      ),
+    );
+    if (data.message) region.append(notice(data.message));
+    if (data.links?.length) region.append(links(data.links));
+    renderAddress();
+  }
+  const addressOptions = el(
+    'details',
+    { class: 'guide-options' },
+    el('summary', {}, 'Change hosting addresses'),
+  );
   function renderAddress() {
     addressEditor.replaceChildren();
+    if (hosted)
+      addressOptions.replaceChildren(
+        el('summary', {}, 'Change hosting addresses'),
+        fields.workerName,
+        fields.addresses,
+      );
     changedPreview = () => {};
+    proposalForReview = () => null;
     const discovery = state.discovery;
     if (root) root.hidden = false;
     if (!discovery) return;
@@ -348,12 +432,18 @@ export function cloudflareGuide(product, state, read, apply, fields) {
         ...zoneOptions(),
       ]);
     const worker = select('guide-worker', 'Worker address source', [
-      ...(workers ? [option('workers', 'workers.dev')] : []),
+      ...(workers
+        ? [option('workers', 'workers.dev')]
+        : hosted && zones.length > 1
+          ? [option('', 'Choose a domain')]
+          : []),
       ...zoneOptions(),
     ]);
     const siteChoice = site && site.querySelector('select'),
       workerChoice = worker.querySelector('select');
     const parts = state.address || {};
+    if (hosted && !parts.site && zones.length === 1 && staticSite) siteChoice.value = zones[0];
+
     function chooseSource(control, source) {
       if (control && [...control.options].some((o) => o.value === source)) control.value = source;
     }
@@ -379,33 +469,44 @@ export function cloudflareGuide(product, state, read, apply, fields) {
         ),
       };
     };
-    const sitePart = subdomain('site-prefix', 'Site subdomain', parts.sitePart, product);
+    const prefix = hosted ? read().workerName || product : product;
+    const sitePart = subdomain('site-prefix', 'Site subdomain', parts.sitePart, prefix);
     const workerPart = subdomain(
       'worker-prefix',
       'Worker subdomain',
       parts.workerPart,
-      staticSite ? product + '-api' : product,
+      staticSite ? prefix + '-api' : prefix,
     );
     const preview = el('dl', { class: 'summary guide-preview', 'aria-label': 'Address preview' });
     const checked = resultBox(),
       actions = el('div', { class: 'stack spaced' });
     let proposal = null;
-    function refresh() {
+    function refresh(event) {
       const settings = read(),
         gh = pages(settings.owner);
+      const manualSite = state.address?.manualSite || event?.target === sitePart.entry;
+      const manualWorker = state.address?.manualWorker || event?.target === workerPart.entry;
+      if (hosted) {
+        const prefix = settings.workerName || product;
+        if (!manualSite) sitePart.entry.value = prefix;
+        if (!manualWorker) workerPart.entry.value = staticSite ? prefix + '-api' : prefix;
+      }
       sitePart.wrap.hidden = !staticSite || siteChoice.value === 'github';
       workerPart.wrap.hidden = workerChoice.value === 'workers';
       const sitePrefix = sitePart.entry.value.trim().toLowerCase();
       const workerPrefix = workerPart.entry.value.trim().toLowerCase();
       state.address = {
+        manualSite,
+        manualWorker,
         site: siteChoice?.value,
         worker: workerChoice.value,
         sitePart: sitePrefix,
         workerPart: workerPrefix,
       };
       const host = (prefix, zone) => (prefix ? prefix + '.' + zone : zone);
-      const workerHost =
-        workerChoice.value === 'workers'
+      const workerHost = !workerChoice.value
+        ? ''
+        : workerChoice.value === 'workers'
           ? settings.workerName
             ? host(settings.workerName, workers + '.workers.dev')
             : ''
@@ -429,8 +530,15 @@ export function cloudflareGuide(product, state, read, apply, fields) {
       const add = (label, value) =>
         preview.append(el('dt', {}, label), el('dd', {}, value || 'Enter the details above'));
       if (githubSite) add('Repository', gh);
-      add(staticSite ? 'Public site' : 'Scheduler site and Worker', proposal.siteUrl);
-      if (staticSite) add('Worker', proposal.workerUrl);
+      add(
+        staticSite ? 'Public site' : 'Scheduler site and Worker',
+        hosted && options.edited('siteUrl') ? settings.siteUrl : proposal.siteUrl,
+      );
+      if (staticSite)
+        add(
+          'Worker',
+          hosted && options.edited('workerUrl') ? settings.workerUrl : proposal.workerUrl,
+        );
       checked.replaceChildren();
       actions.replaceChildren();
     }
@@ -489,8 +597,24 @@ export function cloudflareGuide(product, state, read, apply, fields) {
       worker,
       workerPart.wrap,
     );
-    guidedFields.addEventListener('input', refresh);
-    addressEditor.append(guidedFields, preview, row(checkButton), checked, actions);
+    guidedFields.addEventListener('input', (event) => {
+      if (hosted) {
+        const siteChange = event.target === siteChoice || event.target === sitePart.entry;
+        options.useSuggestion(siteChange || !staticSite ? 'siteUrl' : 'workerUrl');
+      }
+      refresh(event);
+    });
+    if (hosted) {
+      addressOptions.replaceChildren(
+        el('summary', {}, 'Change hosting addresses'),
+        guidedFields,
+        fields.workerName,
+        fields.addresses,
+      );
+      addressEditor.append(preview);
+    } else addressEditor.append(guidedFields, preview, row(checkButton), checked, actions);
+    proposalForReview = () => ({ ...proposal });
+
     changedPreview = refresh;
     refresh();
   }
@@ -513,14 +637,22 @@ export function cloudflareGuide(product, state, read, apply, fields) {
     state.address = null;
     accountChoices();
     renderAddress();
-    request(
+    return request(
       region,
       'setup-cloudflare-connect',
       input,
       'Connecting to Cloudflare. Complete any approval in the browser…',
-      (data) => {
+      async (data) => {
+        if (data.pendingApproval) {
+          region.append(row(button('Check Cloudflare approval', () => connect(false), true)));
+          return;
+        }
         state.accounts = data.accounts || [];
         accountChoices();
+        if (hosted && state.accounts.length === 1) {
+          await loadDomains(state.accounts[0].id);
+          return;
+        }
         if (!data.message)
           region.textContent = state.accounts.length
             ? 'Choose the Cloudflare account for your installation.'
@@ -538,7 +670,7 @@ export function cloudflareGuide(product, state, read, apply, fields) {
         : 'Your Scheduler site and its API share a Cloudflare Worker. Find an address in your account, or enter your own below.',
     ),
     safeLink('Create a Cloudflare account', 'https://dash.cloudflare.com/sign-up'),
-    fields.workerName,
+    hosted ? null : fields.workerName,
     row(button('Connect Cloudflare', () => connect(false), true)),
     el(
       'details',
@@ -549,7 +681,9 @@ export function cloudflareGuide(product, state, read, apply, fields) {
         { class: 'token-entry' },
         el('label', { for: token.id }, 'Cloudflare discovery token'),
         token,
-        notice('Use an account-scoped token that can list accounts and read zones, DNS records and Workers.'),
+        notice(
+          'Use an account-scoped token that can list accounts and read zones, DNS records and Workers.',
+        ),
         safeLink('Create a Cloudflare token', 'https://dash.cloudflare.com/profile/api-tokens'),
         row(button('Use scoped token', () => connect(true), true)),
       ),
@@ -557,11 +691,19 @@ export function cloudflareGuide(product, state, read, apply, fields) {
     region,
     selection,
     addressEditor,
-    root || null,
-    fields.addresses,
+    hosted ? null : root || null,
+    hosted ? addressOptions : fields.addresses,
   );
+  if (hosted) addressOptions.append(fields.workerName, fields.addresses);
   accountChoices();
   renderAddress();
   changed();
-  return { section, changed };
+  return {
+    section,
+    changed,
+    suggestion: () => proposalForReview(),
+    openOptions: () => {
+      addressOptions.open = true;
+    },
+  };
 }

@@ -27,3 +27,21 @@ jobs:
       - run: npm run test:upgrades
       - run: npm run bundle
       - run: node launcher/check-bundle.mjs
+
+  hosted-container:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26.12.1
+      - name: Start the Codespaces configuration
+        run: |
+          npx --yes --package @devcontainers/cli@0.92.0 devcontainer up --workspace-folder . \
+            --remote-env CODESPACES=true --remote-env CODESPACE_NAME=installer-check \
+            --remote-env GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN=app.github.dev
+      - name: Open the hosted installer and check its build tools
+        run: npx --yes --package @devcontainers/cli@0.92.0 devcontainer exec --workspace-folder . node tests/hosted-container.mjs

@@ -1,6 +1,6 @@
 # Publishing a product update
 
-The installer catalog is reviewed at release time. Each recipe has a source repository, immutable commit, export version, file selection, fictional first-install fixtures and a predicate for owner content. The exported repository records the chosen release, public configuration and generated Git tree. The installer keeps sign-in email and provider setup state on the owner’s machine.
+The installer catalog is reviewed at release time. Each recipe has a source repository, immutable commit, export version, file selection, fictional first-install fixtures and a predicate for owner content. The exported repository records the chosen release, public configuration and generated Git tree. The installer keeps the sign-in email and provider setup state in the owner’s private workspace. For browser installations, that workspace is the owner’s Codespace.
 
 The first distributable candidate is v0.1.1. Its Store and Pool exports use GitHub Pages for static publishing. Pre-release development checkouts from the v0.1.0 tag have a different source baseline and require manual review.
 
