@@ -53,7 +53,11 @@ const version = config.version,
   previous = '0.0.1';
 assert.match(version, /^\d+\.\d+\.\d+$/);
 assert.notEqual(version, previous);
-assert.equal(config.plugins?.updater?.requireSignedVersion, true, 'The shipping updater must require version-bound signatures.');
+assert.equal(
+  config.plugins?.updater?.requireSignedVersion,
+  true,
+  'The shipping updater must require version-bound signatures.',
+);
 const type = win ? 'nsis' : 'deb';
 const platform = win ? 'windows-x86_64-nsis' : 'linux-x86_64-deb';
 const files = join(target, 'release/bundle', type);
@@ -116,7 +120,30 @@ async function until(fn, message, timeout = 60000) {
 const marker = join(temp, 'verified.txt');
 const password = randomUUID(),
   keyFile = join(temp, 'test.key');
-let server, fixtureBundle, fixtureProcess, launched;
+const windowsDir = join(temp, 'installed');
+function windowsState(stop = false) {
+  const output = run(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      join(root, 'tests/native-updater/windows-state.ps1'),
+      '-InstallDir',
+      windowsDir,
+      ...(stop ? ['-Stop'] : []),
+    ],
+    { timeout: 20000 },
+  );
+  return stop ? null : JSON.parse(output);
+}
+let server,
+  fixtureBundle,
+  fixtureProcess,
+  launched,
+  runtimeChecked = false;
 let standaloneBackup;
 try {
   await mkdir(join(crate, 'src'), { recursive: true });
@@ -328,62 +355,81 @@ try {
       '/wrong-version',
     ]);
     if (win) {
-      const metadata =
-        '(Get-Item -LiteralPath $env:DWI_RELEASE_EXE).VersionInfo.ProductVersion';
+      // NSIS copies the main executable before the resources and sidecars. Its registration
+      // is updated after all of those files, then /R launches the new app.
       await until(
         () => {
-          try {
-            const actual = run(
-              'powershell.exe',
-              ['-NoProfile', '-NonInteractive', '-Command', metadata],
-              {
-                env: { ...cleanEnv, DWI_RELEASE_EXE: installed },
-                stdio: ['ignore', 'pipe', 'ignore'],
-              },
-            ).trim();
-            return actual === version || actual === version + '.0';
-          } catch {
-            return false;
-          }
+          const state = windowsState();
+          return (
+            state.registeredHere &&
+            state.registeredVersion === version &&
+            [version, version + '.0'].includes(state.exeVersion)
+          );
         },
-        'The NSIS updater did not install the signed candidate over the fixture.',
+        'NSIS did not finish registering the target in the fixture installation directory.',
+        180000,
+      );
+      run(
+        process.execPath,
+        [join(root, 'scripts/native/check-runtime.mjs'), windowsDir],
+        { stdio: 'inherit', timeout: 120000 },
+      );
+      runtimeChecked = true;
+      await until(
+        async () => {
+          for (const port of windowsState().ports) {
+            if (!Number.isSafeInteger(port) || port < 1 || port > 65535)
+              continue;
+            try {
+              const res = await fetch('http://127.0.0.1:' + port + '/', {
+                redirect: 'error',
+                signal: AbortSignal.timeout(3000),
+              });
+              if (
+                res.ok &&
+                (await res.text()).includes(
+                  '<title>Dust Wave Installer</title>',
+                )
+              )
+                return true;
+            } catch {
+              /* The service can still be starting. */
+            }
+          }
+          return false;
+        },
+        'The desktop app launched by NSIS did not serve the installer GUI from its bundled sidecar.',
         120000,
       );
-    } else
+    } else {
       assert.equal(
         run('dpkg-query', ['-W', '-f=${Version}', pkg]).trim(),
         version,
       );
-    const offlineProxy = 'http://127.0.0.1:9';
-    launched = spawn(installed, [], {
-      env: { ...cleanEnv, HTTPS_PROXY: offlineProxy, HTTP_PROXY: offlineProxy, NO_PROXY: '127.0.0.1,localhost' },
-      stdio: 'ignore',
-    });
-    await until(() => {
-      if (launched.exitCode !== null)
-        throw Error(
-          'The updated application exited before opening the installer.',
-        );
-      if (win) {
-        const query =
-          'Get-CimInstance Win32_Process -Filter "ParentProcessId = ' +
-          launched.pid +
-          '" | Where-Object { $_.Name -eq "dwi-node.exe" -and $_.CommandLine -match "native-launch[.]mjs" } | Select-Object -First 1 -ExpandProperty ProcessId';
-        return run('powershell.exe', [
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          query,
-        ]).trim();
-      }
-      try {
-        return run('ps', ['-o', 'args=', '--ppid', String(launched.pid)], {
-          stdio: ['ignore', 'pipe', 'ignore'],
-        }).includes('native-launch.mjs');
-      } catch {
-        return false;
-      }
-    }, 'The upgraded desktop app did not start its bundled installer service.');
+      const offlineProxy = 'http://127.0.0.1:9';
+      launched = spawn(installed, [], {
+        env: {
+          ...cleanEnv,
+          HTTPS_PROXY: offlineProxy,
+          HTTP_PROXY: offlineProxy,
+          NO_PROXY: '127.0.0.1,localhost',
+        },
+        stdio: 'ignore',
+      });
+      await until(() => {
+        if (launched.exitCode !== null)
+          throw Error(
+            'The updated application exited before opening the installer.',
+          );
+        try {
+          return run('ps', ['-o', 'args=', '--ppid', String(launched.pid)], {
+            stdio: ['ignore', 'pipe', 'ignore'],
+          }).includes('native-launch.mjs');
+        } catch {
+          return false;
+        }
+      }, 'The upgraded desktop app did not start its bundled installer service.');
+    }
     console.log(
       'Verified ' +
         platform +
@@ -394,7 +440,33 @@ try {
         ' and relaunched the installed product.',
     );
   }
+} catch (error) {
+  if (win && existsSync(windowsDir)) {
+    try {
+      console.error(
+        'Windows installation evidence',
+        JSON.stringify(windowsState()),
+      );
+    } catch (inspectError) {
+      console.error(inspectError.message);
+    }
+    if (!runtimeChecked) {
+      try {
+        run(
+          process.execPath,
+          [join(root, 'scripts/native/check-runtime.mjs'), windowsDir],
+          { stdio: 'inherit', timeout: 120000 },
+        );
+      } catch {
+        console.error(
+          'Upgraded runtime verification failed. See its check above.',
+        );
+      }
+    }
+  }
+  throw error;
 } finally {
+  if (win && existsSync(windowsDir)) windowsState(true);
   if (launched?.exitCode === null) {
     const stopped = once(launched, 'close');
     launched.kill();
@@ -404,7 +476,11 @@ try {
   if (win && existsSync(uninstaller)) {
     // Remove this fixture's registration before the next Windows package acceptance step.
     run(uninstaller, ['/S'], { timeout: 90000, stdio: 'ignore' });
-    await until(() => !existsSync(join(temp, 'installed', 'dust-wave-installer.exe')), 'The disposable Windows installation did not close.', 90000);
+    await until(
+      () => !existsSync(join(temp, 'installed', 'dust-wave-installer.exe')),
+      'The disposable Windows installation did not close.',
+      90000,
+    );
   }
   if (fixtureProcess?.exitCode === null) fixtureProcess.kill();
   if (server) {

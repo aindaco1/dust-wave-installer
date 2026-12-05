@@ -60,6 +60,15 @@ jobs:
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - name: Build native package
         run: npm exec --yes --package=@tauri-apps/cli@2.13.0 -- tauri build --bundles ${{ matrix.bundle }} -- --locked
+      - name: Locate the Windows package that will be tested
+        id: windows_package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $packages = @(Get-ChildItem "src-tauri/target/release/bundle/nsis/*_${version}_x64-setup.exe")
+          if ($packages.Count -ne 1) { throw 'Expected one Windows release package' }
+          "path=$($packages[0].FullName)" >> $env:GITHUB_OUTPUT
       - name: Rehearse Debian updater with a disposable signing key
         if: runner.os == 'Linux'
         run: xvfb-run -a node scripts/native/check-updater.mjs
@@ -75,10 +84,11 @@ jobs:
       - name: Check installed Windows package
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          INSTALLER_PATH: ${{ steps.windows_package.outputs.path }}
         run: |
-          $installer = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe
           $target = Join-Path $env:RUNNER_TEMP 'dwi-installed'
-          $result = Start-Process -FilePath $installer.FullName -ArgumentList "/S", "/D=$target" -Wait -PassThru
+          $result = Start-Process -FilePath $env:INSTALLER_PATH -ArgumentList "/S", "/D=$target" -Wait -PassThru
           if ($result.ExitCode -ne 0) { throw 'NSIS installation failed' }
           node scripts/native/check-runtime.mjs "$target"
       - name: Record verified package checksum and revision for release signing
@@ -88,3 +98,10 @@ jobs:
           name: Dust-Wave-Installer-${{ matrix.artifact }}
           if-no-files-found: error
           path: native-release-input/
+      - name: Preserve the unverified Windows package for failure diagnosis
+        if: failure() && steps.windows_package.outputs.path != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Diagnostic-unverified-Windows-${{ github.sha }}
+          path: ${{ steps.windows_package.outputs.path }}
+          retention-days: 2

@@ -9,7 +9,7 @@ async fn exercise(app: tauri::AppHandle) -> Result<(), Box<dyn std::error::Error
         app.updater_builder()
             .endpoints(vec![format!("{origin}/{name}").parse().unwrap()])?
             .timeout(Duration::from_secs(90))
-            .restart_after_install(false)
+            .restart_after_install(true)
             .build()
     };
     if !matches!(
