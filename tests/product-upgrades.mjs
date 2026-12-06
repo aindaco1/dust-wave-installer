@@ -71,11 +71,12 @@ async function rehearse(product) {
     workerName: 'studio-' + product,
     timezone: 'UTC',
   });
-  const recipe = await recipeFor(product);
+  const latest = await recipeFor(product);
+  const recipe = latest.previousReleases?.[0] || latest;
   await mkdir(work);
   await render(recipe, settings, work);
-  // The candidate changes a managed file. Its source and release are local test inputs.
-  const candidate = {
+  // A product on its first release uses a fixture until it has a published predecessor.
+  const candidate = recipe !== latest ? latest : {
     ...recipe,
     version: recipe.version + '-rehearsal',
     previousReleases: [recipe],
@@ -122,7 +123,15 @@ async function rehearse(product) {
   const changed = [...new Set([...updated.keys(), ...original.keys()])].filter(
     (f) => updated.get(f)?.hash !== original.get(f)?.hash,
   );
-  assert.deepEqual(changed.sort(), [receiptPath, 'README.md'].sort());
+  const clean = join(root, product + '-target');
+  await mkdir(clean);
+  const targetReceipt = await render(candidate, settings, clean);
+  const expected = await tree(clean);
+  for (const path of new Set([...expected.keys(), ...updated.keys()])) {
+    if (!candidate.content(path)) assert.deepEqual(updated.get(path), expected.get(path), path);
+  }
+  assert.equal(targetReceipt.version, candidate.version);
+  assert.ok(changed.includes(receiptPath));
   const custom =
     product === 'portfolio'
       ? 'assets/css/site.css'
@@ -140,7 +149,8 @@ async function rehearse(product) {
   return {
     product,
     source: recipe.source.commit,
-    testedRelease: recipe.version,
+    from: recipe.version,
+    testedRelease: candidate.version,
     protectedContent: entries,
     removed: removed || null,
     changedPaths: changed,

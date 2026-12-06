@@ -84,7 +84,7 @@ async function materialize({ sourceDir, targetDir, settings }) {
   })) await writeFile(targetDir, path, data);
 }
 
-export default {
+const previous = {
   id: 'scheduler', name: 'Scheduler', version: '1.0.9',
   source: { url: 'https://github.com/aindaco1/scheduler.git', commit: '77366ab3dc91f0ea99d48e308d74b714aeba684d' },
   sparse: upstream.map(file => '/' + file),
@@ -94,4 +94,11 @@ export default {
   },
   content: () => false, // Meetings, hours, branding and bookings live in the owner's Durable Object.
   configuration, materialize,
+};
+
+export default {
+  ...previous,
+  version: '1.0.10',
+  source: { ...previous.source, commit: '9766212ba07cdf62e7188126fb61b08aa3ee5749' },
+  previousReleases: [{ ...previous, nativePackSha256: 'df1b98a6a8f06528a7acf0e5773bf84d9bef9b20133c2e7bdb22fa4205d96de4' }],
 };

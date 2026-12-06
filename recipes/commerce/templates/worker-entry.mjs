@@ -1,5 +1,5 @@
-import product from './src/index.js';
-export * from './src/index.js';
+import product from '__PRODUCT_ENTRY__';
+export * from '__PRODUCT_ENTRY__';
 
 // Catch mismatched credentials before a request or cron can reach the payment provider.
 function modeMatches(env) {

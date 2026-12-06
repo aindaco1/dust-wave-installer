@@ -1,5 +1,6 @@
 import {
   access,
+  chmod,
   link,
   mkdtemp,
   mkdir,
@@ -13,6 +14,8 @@ import { mergeSettings } from './settings-merge.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { home, directory, git, jsonFile, run, saveJson } from './runtime.mjs';
 import { destination, recipeFor, settingsFor } from './catalog.mjs';
+import { nativeStarter } from './native-starter.mjs';
+import { writeFile as writeProjectFile } from '../recipes/files.mjs';
 
 export const receiptPath = '.dust-wave/install.json';
 const sha = /^[a-f0-9]{40}$/;
@@ -162,11 +165,21 @@ export function compareTrees(expected, current, recipe) {
   return changes.sort();
 }
 export async function render(recipe, settings, target, { sourceDir } = {}) {
-  await recipe.materialize({
-    sourceDir: sourceDir || (await checkout(recipe)),
-    targetDir: target,
-    settings,
-  });
+  if (recipe.nativePackSha256) {
+    // Reconstruct the original local baseline from the exact files shipped to owners.
+    const { files } = await nativeStarter(settings, { recipe, legacy: true });
+    for (const [path, file] of files) {
+      if (file.mode === '160000') continue;
+      await writeProjectFile(target, path, file.bytes);
+      if (file.mode === '100755') await chmod(join(target, path), 0o755);
+    }
+  } else {
+    await recipe.materialize({
+      sourceDir: sourceDir || (await checkout(recipe)),
+      targetDir: target,
+      settings,
+    });
+  }
   await git(target, 'init', '-q', '-b', 'main');
   await git(target, 'config', 'core.autocrlf', 'false');
   const links = Object.entries(recipe.gitlinks || {});

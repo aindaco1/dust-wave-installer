@@ -6,7 +6,7 @@ import { seed } from './samples.mjs';
 import { neutralFollowup } from './followup.mjs';
 
 const template = new URL('./templates/', import.meta.url);
-const platformPin = 'fc1362794c8ee244aa1d912658ecbc7f8246ec71';
+const originalPlatformPin = 'fc1362794c8ee244aa1d912658ecbc7f8246ec71';
 const jekyllPin = '351281a5aec60fa85653a3d23391e66fb860aae6';
 const binary = /\.(?:woff2|bin)$/;
 const placeholder = '/assets/images/defaults/mark.svg';
@@ -49,7 +49,7 @@ function neutralSource(file, text) {
   return value;
 }
 
-export function commerceRecipe({id, name, version, commit, files, defaults}) {
+export function commerceRecipe({id, name, version, commit, files, defaults, platformPin = originalPlatformPin}) {
   const url = 'https://github.com/aindaco1/' + id + '.git';
   const recipe = {
     id, name, version, source: {url, commit},
@@ -103,7 +103,12 @@ export function commerceRecipe({id, name, version, commit, files, defaults}) {
         'stage-site.mjs':'scripts/stage-site.mjs', 'worker-entry.mjs':'worker/entry.mjs', 'prepare-worker.mjs':'scripts/prepare-worker.mjs',
         'media-optimization.yml':'.github/workflows/media-optimization.yml', 'deploy.yml':'.github/workflows/deploy.yml', 'worker.yml':'.github/workflows/worker.yml', 'README.md':'README.md',
       })) {
-        await writeFile(targetDir,to,await readFile(new URL(from,template),'utf8'));
+        let content = await readFile(new URL(from,template),'utf8');
+        if (from === 'worker-entry.mjs') {
+          const entry = files.includes('worker/build-entry.mjs') ? './.wrangler/pool-entry.mjs' : './src/index.js';
+          content = content.replaceAll('__PRODUCT_ENTRY__', entry);
+        }
+        await writeFile(targetDir,to,content);
       }
       await writeFile(targetDir,'terms.md','---\nlayout: default\npermalink: /terms/\n---\n# Sample terms\n\nReplace this page with your policies before launch.\n');
       await writeFile(targetDir,'es/terms.md','---\nlayout: default\nlang: es\npermalink: /es/terms/\n---\n# Condiciones de muestra\n\nReemplace esta página antes del lanzamiento.\n');

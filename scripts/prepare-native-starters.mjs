@@ -41,7 +41,6 @@ try {
       const archived = await readFile(new URL('../recipes/' + product + '/releases/' + name, import.meta.url));
       if (createHash('sha256').update(archived).digest('hex') !== prior.nativePackSha256)
         throw Error('The archived native starter does not match the pinned release: ' + name);
-      await writeFile(new URL(name, output), archived);
     }
     console.log(product + ': ' + entries.length + ' starter files from ' + recipe.source.commit);
   }

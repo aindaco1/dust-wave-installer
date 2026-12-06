@@ -166,20 +166,8 @@ try {
     for (const file of workflowFiles)
       await copy(join(root, file), join(runtime, file));
     for (const current of await bundledRecipes()) {
-      const app = current.id;
-      const names = [
-        app + '.json.gz',
-        ...(current.previousReleases || []).map((prior) => {
-          if (!/^[a-f0-9]{40}$/.test(prior.source.commit))
-            throw new Error('Invalid prior release commit');
-          return app + '-' + prior.source.commit + '.json.gz';
-        }),
-      ];
-      for (const name of names)
-        await copy(
-          join(root, 'native-starters', name),
-          join(runtime, 'native-starters', name),
-        );
+      const name = current.id + '.json.gz';
+      await copy(join(root, 'native-starters', name), join(runtime, 'native-starters', name));
     }
   }
   const [wrangler] = await Promise.all([

@@ -11,10 +11,14 @@ export function blobSha(bytes) {
 // Only the maintainer's build reads upstream source. All per-owner edits stay in memory.
 export async function nativeStarter(input, { legacy = false, recipe: release } = {}) {
   const settings = settingsFor(input);
-  const current = await recipeFor(settings.product);
-  const recipe = release || current;
-  const path = new URL('../native-starters/' + recipe.id + (recipe === current ? '' : '-' + recipe.source.commit) + '.json.gz', import.meta.url);
-  const pack = JSON.parse(gunzipSync(await readFile(path), { maxOutputLength: 64 * 1024 * 1024 }));
+  const recipe = release || await recipeFor(settings.product);
+  const location = recipe.nativePackSha256
+    ? '../recipes/' + recipe.id + '/releases/' + recipe.id + '-' + recipe.source.commit + '.json.gz'
+    : '../native-starters/' + recipe.id + '.json.gz';
+  const bytes = await readFile(new URL(location, import.meta.url));
+  if (recipe.nativePackSha256 && createHash('sha256').update(bytes).digest('hex') !== recipe.nativePackSha256)
+    throw new Error('The archived starter does not match the reviewed release.');
+  const pack = JSON.parse(gunzipSync(bytes, { maxOutputLength: 64 * 1024 * 1024 }));
   if (pack.source !== recipe.source.commit || pack.version !== recipe.version)
     throw new Error('The packaged starter and its release information differ. Download the installer again.');
   const files = new Map(pack.entries.map(({ path, mode, data, hash }) => [
