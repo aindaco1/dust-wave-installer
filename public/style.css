@@ -79,12 +79,11 @@ main {
   justify-content: space-between;
   gap: 24px;
 }
-.brand-group {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
 .top:has(#installer-update) {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 12px;
   width: auto;
   margin-inline: clamp(16px, 3vw, 32px);
 }
@@ -114,15 +113,22 @@ html:has(#installer-update) {
 }
 @media (max-width: 640px) {
   .top:has(#installer-update) {
-    flex-wrap: wrap;
+    grid-template-columns: 1fr auto;
     gap: 4px 12px;
     padding-block: 8px;
+  }
+  .top:has(#installer-update) nav {
+    grid-area: 2 / 1 / 3 / -1;
+  }
+  #installer-update {
+    grid-area: 1 / 2;
   }
   html:has(#installer-update) {
     scroll-padding-top: 120px;
   }
 }
 .brand {
+  justify-self: start;
   display: inline-flex;
   align-items: center;
   gap: 12px;

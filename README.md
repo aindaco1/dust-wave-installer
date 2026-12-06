@@ -59,7 +59,7 @@ Native deployment sends the Cloudflare setup token and Worker settings to an enc
 
 Version 0.5.0 adds signed updates from the public GitHub releases. If you have version 0.4.0 or earlier, download and install the newer desktop app once. Your installation records are kept in the app’s data directory. [Download Dust Wave Installer](https://github.com/aindaco1/dust-wave-installer-releases/releases/latest)
 
-The installer checks for new versions at startup, at most once every 24 hours. You can check at any time with the **Check for Installer Updates** down-arrow icon in the top-left corner. Review the available version and finish any active site setup before choosing to install and restart. The installer verifies the update signature before installing it. On Debian or Ubuntu, the system may ask for your administrator password.
+The installer checks for new versions at startup, at most once every 24 hours. You can check at any time with the **Check for Installer Updates** down-arrow icon in the top-right corner. Review the available version and finish any active site setup before choosing to install and restart. The installer verifies the update signature before installing it. On Debian or Ubuntu, the system may ask for your administrator password.
 
 ## Update an installed site
 

@@ -14,5 +14,5 @@ window.addEventListener('DOMContentLoaded', () => {
     <circle cx="12" cy="12" r="9"/><path d="M12 7.5v9m-4-4 4 4 4-4"/>
   </svg>`;
   button.addEventListener('click', () => location.assign('/check-installer-updates'));
-  toolbar.prepend(button);
+  toolbar.append(button);
 }, { once: true });

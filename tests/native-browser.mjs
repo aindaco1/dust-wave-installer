@@ -190,12 +190,13 @@ export async function exerciseNative({ browser, origin, token, accessibility, ch
     await btn('Set up Scheduler').waitFor();
     const installerUpdate = btn('Check for Installer Updates…');
     assert.equal(await installerUpdate.getAttribute('title'), 'Check for Installer Updates…');
-    const icon = await installerUpdate.boundingBox();
-    const brand = await page.locator('.brand').boundingBox();
-    assert.ok(icon && brand && icon.width >= 44 && icon.x + icon.width <= brand.x);
-    await page.setViewportSize({ width: 1600, height: 900 });
-    const wideIcon = await installerUpdate.boundingBox();
-    assert.ok(wideIcon && wideIcon.x <= 32 && wideIcon.y <= 32);
+    for (const width of [390, 580, 1600]) {
+      await page.setViewportSize({ width, height: 845 });
+      const icon = await installerUpdate.boundingBox();
+      assert.ok(icon && icon.width >= 44 && icon.height >= 44 && icon.y <= 32);
+      const rightGap = width - icon.x - icon.width;
+      assert.ok(rightGap >= 0 && rightGap <= 32, `Update icon is ${rightGap}px from the right edge at ${width}px`);
+    }
     await page.setViewportSize({ width: 390, height: 845 });
     await Promise.all([page.waitForRequest(action), installerUpdate.press('Enter')]);
     await btn('Set up Scheduler').waitFor();
@@ -327,7 +328,7 @@ export async function exerciseNative({ browser, origin, token, accessibility, ch
     await link('Open Scheduler admin').waitFor();
     signedIn = false;
     await btn('Check for site updates').click();
-    assert.match(await page.locator('main').innerText(), /down-arrow icon in the top-left/);
+    assert.match(await page.locator('main').innerText(), /down-arrow icon in the top-right/);
     assert.ok(await installerUpdate.isVisible());
     await btn('Sign in with GitHub').waitFor();
     assert.equal(await page.getByLabel('GitHub setup token').isVisible(), false);
