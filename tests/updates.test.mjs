@@ -84,6 +84,11 @@ test('guided PR preserves the owner’s content and supported settings across a 
       return (pr = { html_url: 'https://github.com/example/repo/pull/1' });
     },
   };
+  const matching = await withUpdate(s, true, { ...opts, getRelease: async () => old });
+  assert.equal(matching.status, 'current');
+  assert.equal(matching.version, old.version);
+  assert.match(matching.message, /included in this installer/);
+  assert.equal(pr, undefined);
   assert.equal((await withUpdate(s, false, opts)).status, 'ready');
   assert.equal((await withUpdate(s, true, opts)).url, pr.html_url);
   assert.equal((await withUpdate(s, true, opts)).url, pr.html_url);

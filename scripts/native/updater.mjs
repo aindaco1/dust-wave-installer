@@ -16,7 +16,7 @@ import {
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { installerReleaseRepo } from '../../src/catalog.mjs';
+import { bundledRecipes, installerReleaseRepo } from '../../src/catalog.mjs';
 import { sha256File } from '@dustwave/release-core/file-integrity';
 import {
   createTauriUpdateManifest,
@@ -268,11 +268,18 @@ async function checkedMac(version) {
   ]);
   return { file, dmg };
 }
+export async function releaseNotes(summary) {
+  assert.ok(summary.trim(), 'Provide a release summary.');
+  const rows = (await bundledRecipes()).map(({ name, version }) => `| ${name} | ${version} |`);
+  return [summary.trim(), '', '## Included app versions', '', '| App | Version |',
+    '| --- | --- |', ...rows].join('\n');
+}
+
 async function prepare(runId, destination, notesPath) {
   assert.match(runId, /^[1-9]\d+$/);
   const version = await current(),
     revision = gitSha();
-  const notes = (await readFile(notesPath, 'utf8')).trim();
+  const notes = await releaseNotes(await readFile(notesPath, 'utf8'));
   assert.ok(
     notes && Buffer.byteLength(notes) < 32_000,
     'Provide concise release notes.',

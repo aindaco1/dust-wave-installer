@@ -490,6 +490,15 @@ export function changedPaths(oldTree, newTree) {
       oldTree.get(p)?.mode !== newTree.get(p)?.mode,
   );
 }
+export function currentSiteRelease({ name, version }) {
+  return {
+    status: 'current',
+    version,
+    targetVersion: version,
+    message: `Your site uses ${name} ${version}, the version included in this installer.`,
+  };
+}
+
 export async function withUpdate(
   input,
   apply = false,
@@ -498,7 +507,6 @@ export async function withUpdate(
     getRemote = remoteUrl,
     buildRelease = render,
     github = ghApi,
-    discover = discoverRelease,
   } = {},
 ) {
   const s = destination(input);
@@ -594,7 +602,7 @@ export async function withUpdate(
         message:
           'These application files have changed. Review them before updating.',
       };
-    if (old === latest) return { ...versions, ...(await discover(latest)) };
+    if (old === latest) return currentSiteRelease(latest);
     const next = await directory(join(dir, 'target'));
     await buildRelease(latest, settings, next);
     const updated = await tree(next);
@@ -802,54 +810,4 @@ export async function installations() {
     }
   }
   return { installations: result };
-}
-
-function newer(version, installed) {
-  const parts = (v) => /^v?(\d+)\.(\d+)\.(\d+)$/.exec(v)?.slice(1).map(Number);
-  const a = parts(version),
-    b = parts(installed);
-  if (!a || !b) return false;
-  const index = a.findIndex((val, n) => val !== b[n]);
-  return index >= 0 && a[index] > b[index];
-}
-export async function discoverRelease(recipe, installerRepo = 'aindaco1/dust-wave-installer') {
-  const packageJson = await jsonFile(
-    new URL('../package.json', import.meta.url),
-  );
-  const upstream = new URL(recipe.source.url).pathname
-    .slice(1)
-    .replace(/\.git$/, '');
-  const [launcher, product] = await Promise.all(
-    [installerRepo, upstream].map(async (repo) => {
-      try {
-        return await ghApi('repos/' + repo + '/releases/latest');
-      } catch (e) {
-        return e.http === 404 ? {} : null;
-      }
-    }),
-  );
-  if (launcher && newer(launcher.tag_name, packageJson.version))
-    return {
-      status: 'unavailable',
-      message: process.env.DUST_WAVE_NATIVE === '1'
-        ? 'A newer Dust Wave Installer is available. Choose Help → Check for Installer Updates, then check your site again.'
-        : 'A newer Dust Wave Installer is available. Download it and run this check again.',
-      url: launcher.html_url,
-    };
-  if (product && newer(product.tag_name, recipe.version))
-    return {
-      status: 'unavailable',
-      message:
-        'The product has released ' +
-        product.tag_name +
-        '. A reviewed installer export is needed before a guided update.',
-      url: product.html_url,
-    };
-  return {
-    status: 'current',
-    message:
-      launcher && product
-        ? 'You have the current supported release.'
-        : 'Your copy matches this installer. GitHub release discovery could not be verified.',
-  };
 }

@@ -20,6 +20,10 @@ export async function recipeFor(product) {
     throw new Error('Choose a listed application.');
   return (await import('../recipes/' + product + '/index.mjs')).default;
 }
+export function bundledRecipes() {
+  return Promise.all(Object.keys(descriptions).map(recipeFor));
+}
+
 export function destination(input) {
   const owner = String(input.owner || ''),
     repo = String(input.repo || '');

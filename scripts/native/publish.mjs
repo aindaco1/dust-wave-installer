@@ -9,10 +9,10 @@ import { fileURLToPath } from 'node:url';
 import { installerReleaseRepo } from '../../src/catalog.mjs';
 import { verifyRelease } from './updater.mjs';
 
-const [directory, notes] = process.argv.slice(2);
-if (!directory || !notes)
+const [directory] = process.argv.slice(2);
+if (!directory)
   throw Error(
-    'Usage: node scripts/native/publish.mjs <verified-release-directory> <release-notes-file>',
+    'Usage: node scripts/native/publish.mjs <verified-release-directory>',
   );
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const { version } = JSON.parse(
@@ -21,11 +21,15 @@ const { version } = JSON.parse(
 const tag = 'v' + version;
 const directoryPath = resolve(directory);
 const gh = (...args) =>
-  execFileSync('gh', [...args, '--repo', installerReleaseRepo], { encoding: 'utf8' }).trim();
+  execFileSync('gh', [...args, '--repo', installerReleaseRepo], {
+    encoding: 'utf8',
+    input: args.includes('--notes-file') ? notes : undefined,
+  }).trim();
 const readRelease = (name) =>
   JSON.parse(gh('release', 'view', name, '--json', 'isDraft,assets,url'));
 
 await verifyRelease(directoryPath, version);
+const { notes } = JSON.parse(await readFile(join(directoryPath, 'latest.json'), 'utf8'));
 const sums = await readFile(join(directoryPath, 'SHA256SUMS.txt'), 'utf8');
 const expected = new Map(
   sums
@@ -64,7 +68,7 @@ if (!existing)
     '--title',
     'Dust Wave Installer ' + version,
     '--notes-file',
-    resolve(notes),
+    '-',
   );
 const before = readRelease(tag);
 for (const asset of before.assets)
@@ -95,6 +99,6 @@ if (checked.isDraft) {
     throw Error(
       'A newer public release already exists. This draft was not promoted.',
     );
-  gh('release', 'edit', tag, '--draft=false', '--latest');
+  gh('release', 'edit', tag, '--notes-file', '-', '--draft=false', '--latest');
 }
 console.log(readRelease(tag).url);

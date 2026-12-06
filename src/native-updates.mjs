@@ -1,5 +1,5 @@
-import { destination, installerReleaseRepo, recipeFor, settingsFor } from './catalog.mjs';
-import { changedPaths, compareTrees, discoverRelease, receiptPath } from './projects.mjs';
+import { destination, recipeFor, settingsFor } from './catalog.mjs';
+import { changedPaths, compareTrees, currentSiteRelease, receiptPath } from './projects.mjs';
 import { mergeSettings } from './settings-merge.mjs';
 import { nativeStarter, jsonText, blobSha, treeSha } from './native-starter.mjs';
 import { githubClient } from './native-github.mjs';
@@ -15,7 +15,7 @@ async function blob(client, base, sha) {
   return bytes.toString('utf8');
 }
 
-export async function nativeUpdate(input, apply = false, { client, getRelease = recipeFor, build = nativeStarter, discover = discoverRelease } = {}) {
+export async function nativeUpdate(input, apply = false, { client, getRelease = recipeFor, build = nativeStarter } = {}) {
   const s = destination(input);
   client ??= await githubClient();
   const base = 'repos/' + s.owner + '/' + s.repo;
@@ -50,7 +50,7 @@ export async function nativeUpdate(input, apply = false, { client, getRelease = 
     } catch { /* Unrecognized YAML remains in the review list. */ }
   }
   if (drift.length) return review('Review your code changes before updating.', drift);
-  if (old === latest) return { version: old.version, ...await discover(latest, installerReleaseRepo) };
+  if (old === latest) return currentSiteRelease(latest);
   const next = (await build(settings, { recipe: latest, legacy: !receipt.native })).files;
   const changes = changedPaths(expected, indexed(next));
   const moving = changes.filter(p => old.content(p) !== latest.content(p) && live.has(p));

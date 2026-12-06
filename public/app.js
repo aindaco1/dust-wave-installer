@@ -1100,7 +1100,7 @@ function updates() {
         if (response.message) contents.push(el('p', { class: 'fine receipt' }, response.message));
         const revisions = [
           ['Installed release', response.version],
-          ['Target release', response.targetVersion],
+          ['Target release', response.targetVersion !== response.version && response.targetVersion],
         ].filter(([, value]) => value);
         if (revisions.length) contents.push(summary(revisions));
         if (response.url) contents.push(links([{ label: 'View release', url: response.url }]));
@@ -1139,7 +1139,7 @@ function updates() {
   view.append(
     head(
       native ? 'Check for site updates' : 'Check for updates',
-      'Check an owner-controlled repository created with Dust Wave Installer. Content and supported settings can stay in place during a guided update.',
+      'Compare your site with the app version included in this installer. Eligible updates preserve your content and open a pull request for you to review.',
     ),
     ...(native ? [el('p', { class: 'hint' }, 'To update Dust Wave Installer itself, open Help → Check for Installer Updates in the app menu.')] : []),
     el(

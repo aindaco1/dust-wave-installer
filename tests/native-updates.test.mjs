@@ -36,6 +36,11 @@ test('the remote update keeps changed content and deleted samples, and pauses fo
     throw Error('Unexpected call: '+method+' '+url);
   }
   const deps = {client, getRelease:async()=>current,build:async(_settings,{recipe})=>({files:recipe===old?before:after})};
+  const matching = await nativeUpdate(settings, true, { ...deps, getRelease: async () => old });
+  assert.equal(matching.status, 'current');
+  assert.equal(matching.targetVersion, old.version);
+  assert.match(matching.message, /included in this installer/);
+  assert.equal(newTree, undefined);
   assert.equal((await nativeUpdate(settings,false,deps)).status,'ready');
   assert.equal((await nativeUpdate(settings,true,deps)).url,pullCreated.html_url);
   assert.equal(newTree.base_tree,treeSha(live));

@@ -7,13 +7,13 @@ import { gzipSync } from 'node:zlib';
 const temp = await mkdtemp(join(tmpdir(), 'dust-wave-native-build-'));
 process.env.DUST_WAVE_INSTALLER_HOME = join(temp, 'cache');
 const { render, tree, receiptPath } = await import('../src/projects.mjs');
-const { recipeFor } = await import('../src/catalog.mjs');
+const { bundledRecipes } = await import('../src/catalog.mjs');
 const { nativeWorkflow } = await import('../src/native-deploy.mjs');
 const output = new URL('../native-starters/', import.meta.url);
 try {
   await mkdir(output, { recursive: true });
-  for (const product of ['scheduler', 'store', 'pool', 'portfolio']) {
-    const recipe = await recipeFor(product);
+  for (const recipe of await bundledRecipes()) {
+    const product = recipe.id;
     const dir = join(temp, product);
     await mkdir(dir);
     const siteUrl = 'https://site.example.org';

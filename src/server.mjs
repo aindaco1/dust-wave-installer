@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { installServerDrain } from '@dustwave/node-core/server-drain';
 import { readJsonObject } from '@dustwave/worker-core/request-validation';
-import { descriptions, recipeFor, plan, destination } from './catalog.mjs';
+import { descriptions, bundledRecipes, plan, destination } from './catalog.mjs';
 import { install, installations, publish, withUpdate } from './projects.mjs';
 import { connections, openBrowser } from './connections.mjs';
 import { provider, installState } from './providers.mjs';
@@ -121,17 +121,9 @@ export async function launch({
         );
       let result;
       if (req.method === 'GET' && url.pathname === '/api/catalog') {
-        const products = await Promise.all(
-          Object.entries(descriptions).map(async ([id, description]) => {
-            const recipe = await recipeFor(id);
-            return {
-              id,
-              name: recipe.name,
-              description,
-              version: recipe.version,
-            };
-          }),
-        );
+        const products = (await bundledRecipes()).map(({ id, name, version }) => ({
+          id, name, version, description: descriptions[id],
+        }));
         result = { products, hosted, ...(native && { native: true }) };
       } else if (req.method === 'GET' && url.pathname === '/api/installations')
         result = await installations();
