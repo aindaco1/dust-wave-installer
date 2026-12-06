@@ -15,7 +15,7 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copyRuntimeFiles } from './runtime-files.mjs';
 import { copyWrangler } from './wrangler.mjs';
-import { recipeFor } from '../../src/catalog.mjs';
+import { bundledRecipes } from '../../src/catalog.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const stage = join(root, 'src-tauri/staging');
@@ -165,8 +165,8 @@ try {
       );
     for (const file of workflowFiles)
       await copy(join(root, file), join(runtime, file));
-    for (const app of ['portfolio', 'scheduler', 'pool', 'store']) {
-      const current = await recipeFor(app);
+    for (const current of await bundledRecipes()) {
+      const app = current.id;
       const names = [
         app + '.json.gz',
         ...(current.previousReleases || []).map((prior) => {
