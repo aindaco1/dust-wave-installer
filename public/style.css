@@ -84,6 +84,10 @@ main {
   align-items: center;
   gap: 8px;
 }
+.top:has(#installer-update) {
+  width: auto;
+  margin-inline: clamp(16px, 3vw, 32px);
+}
 .mast:has(#installer-update) {
   position: sticky;
   top: 0;

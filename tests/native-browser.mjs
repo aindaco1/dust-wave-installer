@@ -193,6 +193,10 @@ export async function exerciseNative({ browser, origin, token, accessibility, ch
     const icon = await installerUpdate.boundingBox();
     const brand = await page.locator('.brand').boundingBox();
     assert.ok(icon && brand && icon.width >= 44 && icon.x + icon.width <= brand.x);
+    await page.setViewportSize({ width: 1600, height: 900 });
+    const wideIcon = await installerUpdate.boundingBox();
+    assert.ok(wideIcon && wideIcon.x <= 32 && wideIcon.y <= 32);
+    await page.setViewportSize({ width: 390, height: 845 });
     await Promise.all([page.waitForRequest(action), installerUpdate.press('Enter')]);
     await btn('Set up Scheduler').waitFor();
     assert.equal(
