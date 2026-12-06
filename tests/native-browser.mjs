@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import {nativeResendApproval} from './email-payments-browser.mjs';
 
 export async function exerciseNative({ browser, origin, token, accessibility, checks }) {
   const context = await browser.newContext({ viewport: { width: 390, height: 845 } });
+  await context.addInitScript({ path: fileURLToPath(new URL('../src-tauri/src/update-button.js', import.meta.url)) });
   const page = await context.newPage();
+  const action = origin + '/check-installer-updates';
+  await page.route(action, route => route.fulfill({ status: 204 })); // Native navigation consumes the check.
+
   await page.clock.install();
   const resend=await nativeResendApproval(page);
   page.setDefaultTimeout(7500);
@@ -183,6 +188,13 @@ export async function exerciseNative({ browser, origin, token, accessibility, ch
   try {
     await page.goto(origin + '/#token=' + token);
     await btn('Set up Scheduler').waitFor();
+    const installerUpdate = btn('Check for Installer Updates…');
+    assert.equal(await installerUpdate.getAttribute('title'), 'Check for Installer Updates…');
+    const icon = await installerUpdate.boundingBox();
+    const brand = await page.locator('.brand').boundingBox();
+    assert.ok(icon && brand && icon.width >= 44 && icon.x + icon.width <= brand.x);
+    await Promise.all([page.waitForRequest(action), installerUpdate.press('Enter')]);
+    await btn('Set up Scheduler').waitFor();
     assert.equal(
       await page.locator('.tile').first().getAttribute('aria-label'),
       'Set up Scheduler',
@@ -311,7 +323,8 @@ export async function exerciseNative({ browser, origin, token, accessibility, ch
     await link('Open Scheduler admin').waitFor();
     signedIn = false;
     await btn('Check for site updates').click();
-    assert.match(await page.locator('main').innerText(), /Help → Check for Installer Updates/);
+    assert.match(await page.locator('main').innerText(), /down-arrow icon in the top-left/);
+    assert.ok(await installerUpdate.isVisible());
     await btn('Sign in with GitHub').waitFor();
     assert.equal(await page.getByLabel('GitHub setup token').isVisible(), false);
     await page.getByText('Use a personal access token', { exact: true }).click();

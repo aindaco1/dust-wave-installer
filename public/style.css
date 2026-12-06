@@ -79,6 +79,45 @@ main {
   justify-content: space-between;
   gap: 24px;
 }
+.brand-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mast:has(#installer-update) {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+html:has(#installer-update) {
+  scroll-padding-top: 88px;
+}
+#installer-update {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+}
+#installer-update:hover,
+#installer-update:focus-visible {
+  background: #30463a;
+  border-color: #647f6f;
+}
+@media (max-width: 640px) {
+  .top:has(#installer-update) {
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    padding-block: 8px;
+  }
+  html:has(#installer-update) {
+    scroll-padding-top: 120px;
+  }
+}
 .brand {
   display: inline-flex;
   align-items: center;

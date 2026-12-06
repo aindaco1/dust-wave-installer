@@ -145,6 +145,7 @@ async function accessibility(stage, subject = page) {
 }
 try {
   await page.goto(origin + '/#token=' + token);
+  assert.equal(await page.getByRole('button', { name: 'Check for Installer Updates…' }).count(), 0);
   await page.getByRole('heading', { name: 'Choose an app' }).waitFor();
   assert.equal(new URL(page.url()).hash, '');
   assert.equal(

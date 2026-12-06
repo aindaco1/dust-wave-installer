@@ -9,14 +9,10 @@ use std::{
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use tauri::{
-    menu::{Menu, MenuItem, HELP_SUBMENU_ID},
-    App, AppHandle, Manager, Wry,
-};
+use tauri::{App, AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
-const LABEL: &str = "Check for Installer Updates…";
 const DOWNLOADS: &str = "https://github.com/aindaco1/dust-wave-installer-releases/releases/latest";
 const DAY: u64 = 24 * 60 * 60;
 
@@ -43,9 +39,9 @@ impl Check {
     }
 }
 
-struct Controls {
+#[derive(Default)]
+pub(super) struct Controls {
     check: Mutex<Check>,
-    menu: MenuItem<Wry>,
     installing: AtomicBool,
 }
 
@@ -80,26 +76,7 @@ fn claim_launch_check(dir: &Path, now: u64) -> bool {
     claim().unwrap_or(false)
 }
 
-pub fn setup(app: &mut App) -> tauri::Result<()> {
-    let menu = Menu::default(app.handle())?;
-    let item = MenuItem::with_id(app, "installer-update-check", LABEL, true, None::<&str>)?;
-    if let Some(help) = menu
-        .get(HELP_SUBMENU_ID)
-        .and_then(|item| item.as_submenu().cloned())
-    {
-        help.prepend(&item)?;
-    }
-    app.set_menu(menu)?;
-    app.manage(Controls {
-        check: Mutex::default(),
-        installing: AtomicBool::new(false),
-        menu: item,
-    });
-    app.on_menu_event(|app, event| {
-        if event.id().as_ref() == "installer-update-check" {
-            start(app, true);
-        }
-    });
+pub fn check_on_launch(app: &App) {
     if !cfg!(debug_assertions) {
         let handle = app.handle().clone();
         std::thread::spawn(move || {
@@ -114,7 +91,10 @@ pub fn setup(app: &mut App) -> tauri::Result<()> {
             }
         });
     }
-    Ok(())
+}
+
+pub fn check(app: &AppHandle) {
+    start(app, true);
 }
 
 fn start(app: &AppHandle, manual: bool) {
@@ -135,13 +115,7 @@ fn start(app: &AppHandle, manual: bool) {
         let interactive = controls.check.lock().unwrap().interactive_result();
         if !interactive {
             if let Ok(Some(release)) = result {
-                let _ = controls
-                    .menu
-                    .set_text(format!("{LABEL} ({} available)", release.version));
-                title(
-                    &handle,
-                    &format!("Installer {} available in Help", release.version),
-                );
+                title(&handle, &format!("Installer {} available", release.version));
             }
             return;
         }
@@ -150,8 +124,6 @@ fn start(app: &AppHandle, manual: bool) {
             Ok(None) => info(&handle, &format!("Dust Wave Installer {} is up to date.",handle.package_info().version)),
             Err(_) => fallback(&handle, "Could not check for an installer update. Check your connection, try again, or open the official downloads."),
         }
-        let _ = controls.menu.set_text(LABEL);
-        let _ = controls.menu.set_enabled(true);
         title(&handle, "");
         *controls.check.lock().unwrap() = Check::default();
     });
@@ -199,8 +171,6 @@ pub fn is_installing(app: &AppHandle) -> bool {
 
 async fn offer(app: &AppHandle, mut release: Update) {
     let controls = app.state::<Controls>();
-    let item = &controls.menu;
-    let _ = item.set_enabled(false);
     let version = &release.version;
     if !prompt(
         app,
@@ -230,7 +200,6 @@ async fn offer(app: &AppHandle, mut release: Update) {
                     None => format!("Downloading update · {amount} MiB"),
                 };
                 title(app, &text);
-                let _ = item.set_text(text);
             },
             || {},
         )

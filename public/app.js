@@ -1141,7 +1141,7 @@ function updates() {
       native ? 'Check for site updates' : 'Check for updates',
       'Compare your site with the app version included in this installer. Eligible updates preserve your content and open a pull request for you to review.',
     ),
-    ...(native ? [el('p', { class: 'hint' }, 'To update Dust Wave Installer itself, open Help → Check for Installer Updates in the app menu.')] : []),
+    ...(native ? [el('p', { class: 'hint' }, 'To update Dust Wave Installer itself, choose the down-arrow icon in the top-left corner.')] : []),
     el(
       'div',
       { class: 'book' },

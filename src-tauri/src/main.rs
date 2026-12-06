@@ -189,7 +189,28 @@ fn external_link(url: &Url) -> bool {
         && url.password().is_none()
 }
 
+fn installer_page(url: &Url, origin: Option<&url::Origin>) -> bool {
+    if !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    match origin {
+        Some(expected) => url.origin() == *expected,
+        None => {
+            url.port().is_none()
+                && matches!(
+                    (url.scheme(), url.host_str()),
+                    ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost"))
+                )
+        }
+    }
+}
+
+fn update_action(url: &Url) -> bool {
+    url.path() == "/check-installer-updates" && url.query().is_none() && url.fragment().is_none()
+}
+
 fn launch_window(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    app.set_menu(tauri::menu::Menu::default(app.handle())?)?;
     let started = start(app);
     let url = match started {
         Ok((child, url)) => {
@@ -203,30 +224,32 @@ fn launch_window(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>>
         _ => None,
     };
     let popup_origin = origin.clone();
+    let handle = app.handle().clone();
     WebviewWindowBuilder::new(app, "installer", url)
         .title("Dust Wave Installer")
         .incognito(true)
         .inner_size(1100.0, 800.0)
         .min_inner_size(580.0, 480.0)
+        .initialization_script(include_str!("update-button.js"))
         .on_navigation(move |url| {
-            if let Some(ref expected) = origin {
-                if approval_path(url, expected) {
+            if installer_page(url, origin.as_ref()) {
+                if update_action(url) {
+                    updates::check(&handle);
+                    return false;
+                }
+                if origin
+                    .as_ref()
+                    .is_some_and(|expected| approval_path(url, expected))
+                {
                     let _ = open::that_detached(url.as_str());
                     return false;
                 }
-                if url.origin() == *expected {
-                    return true;
-                }
-                if external_link(url) {
-                    let _ = open::that_detached(url.as_str());
-                }
-                false
-            } else {
-                matches!(url.scheme(), "tauri" | "http" | "https")
-                    && url
-                        .host_str()
-                        .is_some_and(|s| s == "localhost" || s == "tauri.localhost")
+                return true;
             }
+            if origin.is_some() && external_link(url) {
+                let _ = open::that_detached(url.as_str());
+            }
+            false
         })
         .on_new_window(move |url, _| {
             if external_link(&url)
@@ -239,12 +262,13 @@ fn launch_window(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>>
             NewWindowResponse::Deny
         })
         .build()?;
-    updates::setup(app)?;
+    updates::check_on_launch(app);
     Ok(())
 }
 
 fn main() {
     tauri::Builder::default()
+        .manage(updates::Controls::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(launch_window)
@@ -287,6 +311,36 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_button_is_intercepted_only_on_installer_pages() {
+        let origin = Url::parse("http://127.0.0.1:4151/").unwrap().origin();
+        let accepts = |raw, expected| {
+            let url = Url::parse(raw).unwrap();
+            installer_page(&url, expected) && update_action(&url)
+        };
+        assert!(accepts(
+            "http://127.0.0.1:4151/check-installer-updates",
+            Some(&origin)
+        ));
+        assert!(accepts("tauri://localhost/check-installer-updates", None));
+        assert!(accepts(
+            "http://tauri.localhost/check-installer-updates",
+            None
+        ));
+        assert!(!accepts(
+            "http://127.0.0.1:4152/check-installer-updates",
+            Some(&origin)
+        ));
+        assert!(!accepts(
+            "http://127.0.0.1:4151/check-installer-updates?next=1",
+            Some(&origin)
+        ));
+        assert!(!accepts(
+            "https://example.org/check-installer-updates",
+            None
+        ));
+    }
 
     #[test]
     fn only_the_launched_loopback_service_can_host_the_view() {
