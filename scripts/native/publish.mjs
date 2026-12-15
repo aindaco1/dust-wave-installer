@@ -19,6 +19,10 @@ const { version } = JSON.parse(
   await readFile(join(root, 'package.json'), 'utf8'),
 );
 const tag = 'v' + version;
+const revision = execFileSync('git', ['rev-parse', 'HEAD'], {
+  cwd: root,
+  encoding: 'utf8',
+}).trim();
 const directoryPath = resolve(directory);
 const gh = (...args) =>
   execFileSync('gh', [...args, '--repo', installerReleaseRepo], {
@@ -65,6 +69,8 @@ if (!existing)
     'create',
     tag,
     '--draft',
+    '--target',
+    revision,
     '--title',
     'Dust Wave Installer ' + version,
     '--notes-file',
@@ -99,6 +105,6 @@ if (checked.isDraft) {
     throw Error(
       'A newer public release already exists. This draft was not promoted.',
     );
-  gh('release', 'edit', tag, '--notes-file', '-', '--draft=false', '--latest');
+  gh('release', 'edit', tag, '--target', revision, '--notes-file', '-', '--draft=false', '--latest');
 }
 console.log(readRelease(tag).url);

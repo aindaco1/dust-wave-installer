@@ -25,7 +25,6 @@ import {
 
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 const dist = join(repo, 'dist/native');
-const source = 'aindaco1/dust-wave-installer';
 const kinds = {
   app: { platform: 'darwin-aarch64-app', tail: 'macOS-arm64.app.tar.gz' },
   nsis: {
@@ -66,14 +65,23 @@ const updates = (version) =>
     platform,
     file: assetName(version, tail),
   }));
-const urlFor = (version, file) =>
+const urlFor = (version, file, repository = installerReleaseRepo) =>
   githubReleaseAssetUrl(
     'https://github.com/' +
-      installerReleaseRepo +
+      repository +
       '/releases/download/v' +
       version,
     file,
   );
+// The four published feeds predate the repository rename. Their original URLs
+// are covered by SHA256SUMS.txt and redirect to the same GitHub assets.
+export function verifiedAssetUrl(version, file, url) {
+  if (/^0\.5\.[0-3]$/.test(version) &&
+      url === urlFor(version, file, 'aindaco1/dust-wave-installer-releases'))
+    return url;
+  assert.equal(url, urlFor(version, file), 'Unexpected release asset URL.');
+  return url;
+}
 async function checksumText(dir, names) {
   const lines = [];
   for (const name of [...names].sort()) {
@@ -190,7 +198,7 @@ export async function verifyRelease(dir, version) {
   for (const { platform, file } of updates(version)) {
     const signature = (await readFile(join(dir, file + '.sig'), 'utf8')).trim();
     assert.deepEqual(feed.platforms[platform], {
-      url: urlFor(version, file),
+      url: verifiedAssetUrl(version, file, feed.platforms[platform].url),
       signature,
     });
     await verifyAsset(dir, file, signature, version, pubkey);
@@ -291,7 +299,7 @@ async function prepare(runId, destination, notesPath) {
       'view',
       runId,
       '--repo',
-      source,
+      installerReleaseRepo,
       '--json',
       'workflowName,status,conclusion,headSha',
     ]),
@@ -318,7 +326,7 @@ async function prepare(runId, destination, notesPath) {
         'download',
         runId,
         '--repo',
-        source,
+        installerReleaseRepo,
         '--name',
         'Dust-Wave-Installer-' + artifact,
         '--dir',

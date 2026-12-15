@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-export const installerReleaseRepo = 'aindaco1/dust-wave-installer-releases';
+export const installerReleaseRepo = 'aindaco1/dust-wave-installer';
 
 export function installationId(s) {
   return createHash('sha256')

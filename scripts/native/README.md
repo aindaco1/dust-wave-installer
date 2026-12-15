@@ -30,8 +30,31 @@ The desktop updater uses the existing Windows NSIS installer, Debian package, an
 2. Wait for the **Native desktop packages** GitHub Actions workflow on the same commit. Each runner exercises the updater using an isolated test key, checks its installable package, and records the checked package's digest.
 3. On the release Mac, install Minisign and keep the product-specific Tauri key at `~/Library/Application Support/Dust Wave Installer Release/updater.key`. The directory and key should be accessible only to the releasing user. Keep a secure backup of this key. The public half is in the Tauri configuration. Release signing uses Tauri CLI 2.13.0.
 4. Run `node scripts/native/updater.mjs prepare RUN_ID dist/native/VERSION RELEASE_NOTES.md`. The destination should be new. This retrieves the tested Windows and Linux files from that successful source build, signs three update artifacts with the target version, verifies their detached signatures and assembles `latest.json` using Platform release-core. Write the changes for owners in the release notes file. Preparation appends the **Included app versions** table from the bundled recipes and writes `SHA256SUMS.txt` for the complete set.
-5. Use `node scripts/native/updater.mjs verify dist/native/VERSION VERSION` on the prepared set and on a fresh download. Verification checks all assets, each signed filename and version, the public release URLs, checksums and all platform entries. Publish the verified complete set together on the public downloads repository.
+5. Use `node scripts/native/updater.mjs verify dist/native/VERSION VERSION` on the prepared set and on a fresh download. Verification checks all assets, each signed filename and version, the public release URLs, checksums and all platform entries. Publish the complete set in [this repository's releases](https://github.com/aindaco1/dust-wave-installer/releases).
 
 For a previous-version macOS rehearsal, `node scripts/native/updater.mjs sign-mac` signs the verified local archive before Windows and Linux are available. Build a local previous-version candidate using a Tauri configuration override for the loopback test feed. Isolate the test installation from the owner's installed app. The release build uses the pinned public GitHub HTTPS feed.
 
-After checking the release candidate, publish the verified artifacts with `node scripts/native/publish.mjs <release-directory>`. This command creates or resumes a GitHub draft, compares every uploaded asset with the local checksum, and publishes the notes from the verified update manifest when promoting the release. Keep the signed update archive, platform installers, signatures and `latest.json` in the same release. To check the public result, download the assets to a fresh directory and run `node scripts/native/updater.mjs verify <download-directory> <version>`.
+Keep the release commit checked out and run `node scripts/native/publish.mjs <release-directory>`. This command creates or resumes a GitHub draft, compares every uploaded asset with the local checksum and publishes the notes from the verified update manifest. The publisher targets the checked-out commit for a new `vVERSION` tag. Keep the signed update archive, platform installers, signatures and `latest.json` in the same release. To check the public result, download the assets to a fresh directory and run `node scripts/native/updater.mjs verify <download-directory> <version>`.
+
+Reserve `vVERSION` for native releases. The optional source launcher uses `launcher-vVERSION` and creates a separate prerelease draft. Only a signed desktop release with a complete update feed should be marked latest.
+
+## Source for earlier releases
+
+The original download tags below point to the installation guide that accompanied each release. Use these commits to check out the corresponding installer source.
+
+| Release | Source commit |
+| --- | --- |
+| 0.5.3 | [ae99942](https://github.com/aindaco1/dust-wave-installer/commit/ae99942a8967a7a2d9f72a64dd72c90698682e56) |
+| 0.5.2 | [622a4fa](https://github.com/aindaco1/dust-wave-installer/commit/622a4fa5884eda2b9ffe76212882f6fb11881356) |
+| 0.5.1 | [5bc2c1d](https://github.com/aindaco1/dust-wave-installer/commit/5bc2c1dea3378257360a1b0ee7701e782817d3d6) |
+| 0.5.0 | [c76f5a3](https://github.com/aindaco1/dust-wave-installer/commit/c76f5a39e98f26e90fc679f454b62e40523d7a0c) |
+| 0.3.1 | [84d027e](https://github.com/aindaco1/dust-wave-installer/commit/84d027e2e917699cfb78c9f69104a5bf62d401ac) |
+| 0.3.0 | [ece2942](https://github.com/aindaco1/dust-wave-installer/commit/ece2942fa2bf366ac1c688a8673f42a43c27d71a) |
+
+Versions 0.5.0 through 0.5.3 check the original `aindaco1/dust-wave-installer-releases` URL. Leave that repository name unused so GitHub keeps redirecting the update feed and existing asset links. Check both paths after publishing.
+
+```sh
+curl -fsSL https://github.com/aindaco1/dust-wave-installer/releases/latest/download/latest.json -o current.json
+curl -fsSL https://github.com/aindaco1/dust-wave-installer-releases/releases/latest/download/latest.json -o previous.json
+cmp current.json previous.json
+```

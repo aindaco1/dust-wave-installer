@@ -13,7 +13,7 @@ use tauri::{App, AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
-const DOWNLOADS: &str = "https://github.com/aindaco1/dust-wave-installer-releases/releases/latest";
+const DOWNLOADS: &str = "https://github.com/aindaco1/dust-wave-installer/releases/latest";
 const DAY: u64 = 24 * 60 * 60;
 
 #[derive(Default)]

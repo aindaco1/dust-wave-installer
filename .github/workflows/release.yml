@@ -1,7 +1,7 @@
-name: Desktop archives
+name: Source launcher archives
 on:
   push:
-    tags: ['v*']
+    tags: ['launcher-v*']
 permissions:
   contents: read
 concurrency:
@@ -38,7 +38,7 @@ jobs:
         with:
           node-version: 26.12.1
       - name: Verify tagged version
-        run: node -e "if (process.env.GITHUB_REF_NAME !== 'v' + require('./package.json').version) process.exit(1)"
+        run: node -e "if (process.env.GITHUB_REF_NAME !== 'launcher-v' + require('./package.json').version) process.exit(1)"
       - run: npm ci
       - run: npm run bundle
       - run: node launcher/check-bundle.mjs
@@ -71,7 +71,7 @@ jobs:
           cd archives
           sha256sum --check -- *.sha256
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --draft --verify-tag --title "Dust Wave Installer ${TAG}" --generate-notes
+            gh release create "$TAG" --draft --prerelease --verify-tag --title "Dust Wave Installer ${TAG}" --generate-notes
           fi
           test "$(gh release view "$TAG" --json isDraft --jq '.isDraft')" = true
           gh release upload "$TAG" Dust-Wave-Installer-* --clobber
