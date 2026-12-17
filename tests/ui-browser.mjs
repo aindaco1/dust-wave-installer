@@ -1,3 +1,4 @@
+import { axeViolations } from '../shared/dust-wave-platform/packages/test-core/src/rendering.js';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
@@ -131,17 +132,11 @@ const pageErrors = [];
 page.on('pageerror', (e) => pageErrors.push(e.message));
 const checks = [];
 async function accessibility(stage, subject = page) {
-  await subject.addScriptTag({ path: axe });
-  const report = await subject.evaluate(() =>
-    axe.run(document, {
-      runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] },
-    }),
-  );
-  checks.push(stage + ': ' + report.violations.length + ' axe violations');
-  assert.deepEqual(
-    report.violations.map((v) => [v.id, v.nodes.map((n) => n.target)]),
-    [],
-  );
+  const violations = await axeViolations(subject, {
+    scriptPath: axe, tags: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'],
+  });
+  checks.push(stage + ': ' + violations.length + ' axe violations');
+  assert.deepEqual(violations, []);
 }
 try {
   await page.goto(origin + '/#token=' + token);
