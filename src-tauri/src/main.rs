@@ -2,6 +2,18 @@
 
 mod updates;
 
+#[cfg(any(
+    test,
+    all(
+        dustwave_siri_preview,
+        target_os = "macos",
+        target_arch = "aarch64",
+        debug_assertions
+    )
+))]
+#[path = "../siri/Setup.rs"]
+mod siri_setup;
+
 use std::{
     env, fs,
     io::{BufRead, BufReader, Read, Write},
@@ -262,6 +274,13 @@ fn launch_window(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>>
             NewWindowResponse::Deny
         })
         .build()?;
+    #[cfg(all(
+        dustwave_siri_preview,
+        target_os = "macos",
+        target_arch = "aarch64",
+        debug_assertions
+    ))]
+    let _ = siri_setup::APP.set(app.handle().clone());
     updates::check_on_launch(app);
     Ok(())
 }

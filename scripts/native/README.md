@@ -20,6 +20,19 @@ node scripts/native/macos.mjs "src-tauri/target/release/bundle/macos/Dust Wave I
 
 If you set `CARGO_TARGET_DIR`, use its `release/bundle/macos` path. The signing script signs the nested workerd binary, both helpers and the app, submits the app and disk image separately to Apple, staples both tickets, and tests the read-only mounted package. The app, drag-to-Applications DMG, checksum and Apple submission IDs are written to `dist/native`.
 
+## Siri development preview on Mac
+
+“Find the setup problem in Dust Wave Installer” opens the first failed
+step in the focused installation, or the first provider needing follow-up.
+“Show deployment status in Dust Wave Installer” takes you to the current
+deployment receipt. These actions only show existing page state. They
+never submit a form, follow a link, refresh checks or start an update.
+Try `node --test src-tauri/siri/Review.test.mjs` without an account.
+
+After preparing the runtime above, set `PLATFORM` to a local Dust Wave Platform checkout containing the Mac intent tools. Run `./scripts/native/siri-preview.sh` on Apple silicon with Xcode 27.3. The script creates a separate unsigned Debug bundle in temporary storage. It checks all three actions, weak imports and the macOS 13.5 executable minimum. Ordinary builds omit them. Use an isolated directory for the optional `INSTALLER_PREVIEW_CACHE`.
+
+For live testing, sign the nested runtime as described above with Apple Development, preserving the Node helper's entitlements. Embed the matching profile before signing the app. Follow Platform's `tools/macos-development/README.md` and run `node scripts/native/check-runtime.mjs "$APP"`. Use synthetic setup data on a dedicated Mac. Verify that a request reveals the existing window at the current step. Test launch, repeated requests, missing service, a closed window and an update in progress. No action should initiate login, deployment or changes to a site. Keep this bundle out of distribution.
+
 The Native desktop packages workflow builds and installs the x64 Windows NSIS executable and the amd64 Debian package, then starts each installed runtime without system developer tools on its search path. Each installed package also runs its own Wrangler against a synthetic local token fixture. The default Windows build is unsigned. Standard WebView2 components may be installed by NSIS on Windows. The Debian package declares the system WebKitGTK dependencies.
 
 ## Signed desktop updates
